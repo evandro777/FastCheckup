@@ -151,8 +151,12 @@ fn main() {
             std::thread::spawn(move || _ = child.wait());
         }
     });
-    ui.window()
-        .set_size(slint::LogicalSize::new(settings.width as f32, settings.height as f32));
+    instance::place(
+        ui.window(),
+        (settings.width, settings.height),
+        settings.x.zip(settings.y),
+        settings.maximized,
+    );
 
     let dirs = Rc::new(Dirs::from_env());
     // With fixtures (scripts/ui-snapshot.sh) nothing is scanned, so the real system is never read or changed.
@@ -641,7 +645,18 @@ fn main() {
         ui.set_base_scanned(false);
         ui.invoke_go(13);
     }
-    ui.run().unwrap();
+    ui.show().unwrap();
+    instance::activate_when_mapped(&ui);
+    slint::run_event_loop().unwrap();
+    // Normal exit only; a fixture run must not overwrite the real file. Reloaded because Preferences saves as it goes.
+    if !fixture_run {
+        let mut s = Settings::load();
+        s.maximized = ui.window().is_maximized();
+        if let Some((w, h, x, y)) = instance::normal_geometry(ui.window()) {
+            (s.width, s.height, s.x, s.y) = (w, h, Some(x), Some(y));
+        }
+        s.save();
+    }
 }
 
 fn refresh(ui: &Main, dirs: &Dirs) {

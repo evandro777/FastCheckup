@@ -551,7 +551,7 @@ component DangerButton inherits Rectangle {
     height: 32px;
     opacity: root.enabled ? 1 : 0.5;
     border-width: 1px;
-    border-color: root.calm ? Palette.border : Family.danger;
+    border-color: root.calm ? Family.hairline : Family.danger;
     border-radius: Family.control-radius;
     background: ta.has-hover ? (root.calm ? Palette.foreground.with-alpha(0.1) : Family.danger.with-alpha(0.15)) : transparent;
     accessible-role: button;
@@ -709,7 +709,7 @@ component RowItem inherits VerticalLayout {
         }
     }
 
-    Rectangle { height: 1px; background: Palette.border; }
+    Rectangle { height: 1px; background: Family.hairline; }
 }
 
 component ServiceItem inherits VerticalLayout {
@@ -852,7 +852,7 @@ component ServiceItem inherits VerticalLayout {
         }
     }
 
-    Rectangle { height: 1px; background: Palette.border; }
+    Rectangle { height: 1px; background: Family.hairline; }
 }
 
 component AppItem inherits VerticalLayout {
@@ -957,7 +957,7 @@ component AppItem inherits VerticalLayout {
         }
     }
 
-    Rectangle { height: 1px; background: Palette.border; }
+    Rectangle { height: 1px; background: Family.hairline; }
 }
 
 component LeftItem inherits VerticalLayout {
@@ -995,7 +995,7 @@ component LeftItem inherits VerticalLayout {
         }
     }
 
-    Rectangle { height: 1px; background: Palette.border; }
+    Rectangle { height: 1px; background: Family.hairline; }
 }
 
 // A row of the Storage page: a path or name, the last change and a button with its own label.
@@ -1057,7 +1057,7 @@ component StoreItem inherits VerticalLayout {
             }
         }
     }
-    Rectangle { height: 1px; background: Palette.border; }
+    Rectangle { height: 1px; background: Family.hairline; }
 }
 
 // A list of StoreItem rows: the first 3, and a link to show the rest.
@@ -1110,7 +1110,7 @@ component Tile inherits Rectangle {
     horizontal-stretch: 1;
     preferred-width: 0px;
     border-width: 1px;
-    border-color: root.link && touch.has-hover ? Palette.accent-background : Palette.border;
+    border-color: root.link && touch.has-hover ? Palette.accent-background : Family.hairline;
     border-radius: Family.radius;
     HorizontalLayout {
         padding: 10px;
@@ -1170,7 +1170,7 @@ component Section inherits Rectangle {
     callback clicked();
     in-out property <bool> open: !root.collapsible;
     border-width: 1px;
-    border-color: root.link && whole.has-hover ? Palette.accent-background : Palette.border;
+    border-color: root.link && whole.has-hover ? Palette.accent-background : Family.hairline;
     border-radius: Family.radius;
     height: inner.preferred-height;
     inner := VerticalLayout {
@@ -2354,7 +2354,7 @@ export component Main inherits Window {
                                 if root.lan-state == 2 && root.lan-hosts.length == 0 : Text { text: @tr("Main" => "No device answered."); color: Family.muted; }
                                 if root.lan-state == 2 && root.lan-hosts.length > 0 : Text { text: @tr("Main" => "Devices found: {}. With a risky open port: {}.", root.lan-hosts.length, root.lan-risky); color: Family.muted; font-size: Family.body; }
                                 for h in root.lan-hosts : VerticalLayout {
-                                    Rectangle { height: 1px; background: Palette.border; }
+                                    Rectangle { height: 1px; background: Family.hairline; }
                                     HorizontalLayout {
                                         padding-top: 7px;
                                         padding-bottom: 7px;
@@ -2397,7 +2397,7 @@ export component Main inherits Window {
                                     }
                                 }
                                 Rectangle { height: 8px; }
-                                Rectangle { height: 1px; background: Palette.border; }
+                                Rectangle { height: 1px; background: Family.hairline; }
                             }
                             for f[i] in root.group-findings[g] : VerticalLayout {
                                 spacing: 6px;
@@ -2439,7 +2439,7 @@ export component Main inherits Window {
                                     }
                                 }
                                 // No line between rows of one application: they read as one block.
-                                if i < root.group-findings[g].length - 1 && (f.app == "" || root.group-findings[g][i + 1].app != f.app) : Rectangle { height: 1px; background: Palette.border; }
+                                if i < root.group-findings[g].length - 1 && (f.app == "" || root.group-findings[g][i + 1].app != f.app) : Rectangle { height: 1px; background: Family.hairline; }
                             }
                         }
                         Section {
@@ -2518,7 +2518,7 @@ export component Main inherits Window {
                         if root.app-rec-filter == 0 : Text { text: @tr("Main" => "Kind"); color: Family.muted; font-size: Family.caption; vertical-alignment: center; width: 96px; }
                         Rectangle { width: 14px; }
                     }
-                    Rectangle { y: parent.height - 1px; height: 1px; background: Palette.border; }
+                    Rectangle { y: parent.height - 1px; height: 1px; background: Family.hairline; }
                 }
                 ScrollView {
                     VerticalLayout {
@@ -3178,7 +3178,7 @@ export component Main inherits Window {
                                 if root.perf-apps.length == 0 : Text { text: @tr("Main" => "Nothing is using much right now."); color: Family.muted; wrap: word-wrap; }
                                 // A table: name, CPU share (with a bar) and memory, numbers right-aligned so they compare.
                                 for a in root.perf-apps : VerticalLayout {
-                                    Rectangle { height: 1px; background: Palette.border; }
+                                    Rectangle { height: 1px; background: Family.hairline; }
                                     HorizontalLayout {
                                         height: 30px;
                                         spacing: 12px;
@@ -3408,7 +3408,7 @@ export component Main inherits Window {
             background: Palette.background;
             border-radius: Family.radius;
             border-width: 1px;
-            border-color: Palette.border;
+            border-color: Family.hairline;
             dialog := VerticalLayout {
                 padding: 16px;
                 spacing: 12px;
@@ -3459,7 +3459,7 @@ export component Main inherits Window {
             background: Palette.background;
             border-radius: Family.radius;
             border-width: 1px;
-            border-color: Palette.border;
+            border-color: Family.hairline;
             svc-dialog := VerticalLayout {
                 padding: 16px;
                 spacing: 12px;
@@ -3512,7 +3512,7 @@ export component Main inherits Window {
             background: Palette.background;
             border-radius: Family.radius;
             border-width: 1px;
-            border-color: Palette.border;
+            border-color: Family.hairline;
             app-dialog := VerticalLayout {
                 padding: 16px;
                 spacing: 12px;
@@ -3599,7 +3599,7 @@ export component Main inherits Window {
             background: Palette.background;
             border-radius: Family.radius;
             border-width: 1px;
-            border-color: Palette.border;
+            border-color: Family.hairline;
             bulk-dialog := VerticalLayout {
                 padding: 16px;
                 spacing: 12px;
@@ -3685,7 +3685,7 @@ export component Main inherits Window {
             background: Palette.background;
             border-radius: Family.radius;
             border-width: 1px;
-            border-color: Palette.border;
+            border-color: Family.hairline;
             boot-dialog := VerticalLayout {
                 padding: 16px;
                 spacing: 12px;
@@ -3733,7 +3733,7 @@ export component Main inherits Window {
             background: Palette.background;
             border-radius: Family.radius;
             border-width: 1px;
-            border-color: Palette.border;
+            border-color: Family.hairline;
             menu-dialog := VerticalLayout {
                 padding: 16px;
                 spacing: Family.gap-l;
@@ -3792,7 +3792,7 @@ export component Main inherits Window {
             background: Palette.background;
             border-radius: Family.radius;
             border-width: 1px;
-            border-color: Palette.border;
+            border-color: Family.hairline;
             about-dialog := VerticalLayout {
                 padding: 16px;
                 AboutCard {

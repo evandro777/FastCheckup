@@ -11,6 +11,8 @@ description = "Light and fast Linux app built in Rust with Slint."
 [dependencies]
 fastcheckup-core = { path = "../core" }
 slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-software", "software-renderer-systemfonts", "compat-1-2", "unstable-winit-030"] }
+# `instance::raise` switches workspace; already in the tree through winit.
+x11rb = "0.13"
 
 [features]
 # Canned data for scripts/ui-snapshot.sh; never in a release.

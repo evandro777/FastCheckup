@@ -21,6 +21,10 @@ pub struct Settings {
     pub language: String,
     pub width: u32,
     pub height: u32,
+    /// Top-left of the normal (not maximized) window; `None` lets the window manager choose.
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub maximized: bool,
     /// Apps whose data has not changed for this many months are marked as possibly unused.
     pub stale_months: u32,
     /// "Almost safe" means older than this many days: installers in Downloads, build folders, Trash entries.
@@ -41,6 +45,9 @@ impl Default for Settings {
             language: String::new(),
             width: 1200,
             height: 720,
+            x: None,
+            y: None,
+            maximized: false,
             stale_months: 6,
             usage_days: 90,
             excluded_paths: Vec::new(),
