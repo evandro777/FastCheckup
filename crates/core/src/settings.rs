@@ -63,7 +63,9 @@ fn parse(text: &str) -> Result<Settings, toml::de::Error> {
 }
 
 pub(crate) fn data_dir() -> PathBuf {
-    let base = std::env::var_os("XDG_DATA_HOME")
+    // The first is set by the Flatpak relaunch (app/src/host.rs).
+    let base = std::env::var_os("FASTCHECKUP_DATA_HOME")
+        .or_else(|| std::env::var_os("XDG_DATA_HOME"))
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))

@@ -5524,3 +5524,19 @@ dependencies = [
  "syn 3.0.9",
  "winnow",
 ]
+
+[[patch.unused]]
+name = "fast-markdown-core"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "fast-markdown-slint"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "code-edit"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "code-edit-slint"
+version = "0.1.0"

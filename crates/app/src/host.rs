@@ -44,7 +44,8 @@ fn arch_names() -> Option<(&'static str, &'static str)> {
 }
 
 /// The `flatpak-spawn` arguments. `--watch-bus` ends the host copy when this sandbox goes away.
-/// `data_home` is forwarded so both copies share one settings file (`$XDG_DATA_HOME/FastCheckup`), and `flatpak_id`
+/// `data_home` is forwarded so both copies share one settings file, but never as `XDG_DATA_HOME`: `gio trash` and
+/// `flatpak` on the host would follow it into the sandbox's folder (a Trash no file manager shows). `flatpak_id`
 /// so the host copy listens on the socket the sandbox's `instance::send` looks for (`$XDG_RUNTIME_DIR/app/<id>/`).
 fn spawn_args(app: &str, runtime: &str, data_home: Option<&str>, flatpak_id: &str) -> Option<Vec<String>> {
     let (triple, loader) = arch_names()?;
@@ -55,7 +56,7 @@ fn spawn_args(app: &str, runtime: &str, data_home: Option<&str>, flatpak_id: &st
         format!("--env=FLATPAK_ID={flatpak_id}"),
     ];
     if let Some(dir) = data_home {
-        args.push(format!("--env=XDG_DATA_HOME={dir}"));
+        args.push(format!("--env=FASTCHECKUP_DATA_HOME={dir}"));
     }
     // DISPLAY, WAYLAND_DISPLAY and XAUTHORITY are deliberately not forwarded: inside the sandbox they point at
     // sandbox paths. The host's own session environment has the right ones.
@@ -116,7 +117,8 @@ mod tests {
         assert_eq!(&args[..2], ["--host", "--watch-bus"]);
         assert!(args.contains(&format!("--env={MARKER}=1")));
         assert!(args.contains(&format!("--env=FLATPAK_ID={APP_ID}")));
-        assert!(args.contains(&"--env=XDG_DATA_HOME=/home/u/.var/app/x/data".to_string()));
+        assert!(args.contains(&"--env=FASTCHECKUP_DATA_HOME=/home/u/.var/app/x/data".to_string()));
+        assert!(!args.iter().any(|a| a.starts_with("--env=XDG_")));
         assert!(
             args.iter()
                 .any(|a| a.starts_with("/rt/files/lib/") && a.contains("ld-linux"))
