@@ -57,7 +57,7 @@ const CHROMIUM_BASE: [&str; 8] = [
     "OnDeviceHeadSuggestModel",
 ];
 /// Per profile (`Default`, `Profile N`).
-const CHROMIUM_PROFILE: [&str; 3] = ["Cache", "Code Cache", "GPUCache"];
+pub(super) const CHROMIUM_PROFILE: [&str; 3] = ["Cache", "Code Cache", "GPUCache"];
 
 fn entries(dir: &Path) -> Vec<PathBuf> {
     fs::read_dir(dir)

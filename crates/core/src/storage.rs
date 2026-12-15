@@ -78,6 +78,8 @@ pub struct Mount {
     pub path: String,
     pub total: u64,
     pub used: u64,
+    /// What a normal user can still write: less than `total - used` by the blocks reserved for root.
+    pub free: u64,
 }
 
 #[derive(Default, Debug)]
@@ -916,12 +918,14 @@ fn parse_df(text: &str) -> Vec<Mount> {
         .filter_map(|l| {
             let f: Vec<&str> = l.split_whitespace().collect();
             let (total, used) = (f.get(1)?.parse().ok()?, f.get(2)?.parse().ok()?);
+            let free = f.get(3)?.parse().ok()?;
             let path = f.get(5..)?.join(" ");
             // Running AppImages mount a read-only image (always 100%) and /sys holds firmware variables: not disks.
             (total > 0 && !path.starts_with("/tmp/.mount_") && !path.starts_with("/sys/")).then_some(Mount {
                 path,
                 total,
                 used,
+                free,
             })
         })
         .collect()
@@ -1457,8 +1461,8 @@ mod tests {
         let m = parse_df(text);
         assert_eq!(m.len(), 2);
         assert_eq!(
-            (m[1].path.as_str(), m[1].total, m[1].used),
-            ("/mnt/my data", 2000, 1900)
+            (m[1].path.as_str(), m[1].total, m[1].used, m[1].free),
+            ("/mnt/my data", 2000, 1900, 100)
         );
     }
 

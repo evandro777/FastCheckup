@@ -1488,8 +1488,8 @@ msgid "build folders and caches"
 msgstr "pastas de build e caches"
 
 msgctxt "Main"
-msgid "{} of {} GB, {}%"
-msgstr "{} de {} GB, {}%"
+msgid "{} of {} GB free, {}%"
+msgstr "{} de {} GB livres, {}%"
 
 msgctxt "Main"
 msgid "packages and runtimes can free"

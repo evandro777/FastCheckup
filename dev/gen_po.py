@@ -378,7 +378,7 @@ T = [
     ("Main", "in the Trash", ["na Lixeira"]),
     ("Main", "of system logs", ["de logs do sistema"]),
     ("Main", "build folders and caches", ["pastas de build e caches"]),
-    ("Main", "{} of {} GB, {}%", ["{} de {} GB, {}%"]),
+    ("Main", "{} of {} GB free, {}%", ["{} de {} GB livres, {}%"]),
     ("Main", "packages and runtimes can free", ["pacotes e runtimes podem liberar"]),
     ("Main", "kernels installed", ["kernels instalados"]),
     ("Main", "leftover app files", ["arquivos restantes de apps"]),

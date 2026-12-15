@@ -241,7 +241,7 @@ pub fn apply(ui: &Main, m: usize) {
             } else {
                 format!("/media/user/Disk{j}").into()
             },
-            used_gb: 40.0 * (j + 1) as f32,
+            free_gb: 500.0 - 40.0 * (j + 1) as f32,
             total_gb: 500.0,
             pct: (8 * (j + 1)) as i32,
         }

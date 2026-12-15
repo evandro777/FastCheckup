@@ -869,7 +869,7 @@ fn refresh_storage(ui: &Main, excluded: Vec<String>) {
             .into_iter()
             .map(|m| Mnt {
                 pct: (m.used * 100 / m.total) as i32,
-                used_gb: gb(m.used),
+                free_gb: gb(m.free),
                 total_gb: gb(m.total),
                 path: m.path.into(),
             })

@@ -81,7 +81,7 @@ export struct Snap {
 // A mounted filesystem on the Storage page, sizes in GB.
 export struct Mnt {
     path: string,
-    used-gb: float,
+    free-gb: float,
     total-gb: float,
     pct: int,
 }
@@ -1366,9 +1366,11 @@ component MountRow inherits HorizontalLayout {
     in property <Mnt> m;
     spacing: 10px;
     height: 22px;
+    // The bar shows how full the disk is (and its colour follows that); the text says how much is left.
+    property <float> left: root.m.total-gb > 0 ? root.m.free-gb / root.m.total-gb : 0;
     Text { text: root.m.path; width: 170px; overflow: elide; color: Palette.foreground; font-size: Family.body; vertical-alignment: center; }
     VerticalLayout { alignment: center; horizontal-stretch: 1; Bar { frac: root.m.pct / 100; tone: root.m.pct >= 90 ? Family.danger : root.m.pct >= 70 ? Family.warning : Family.success; } }
-    Text { text: @tr("Main" => "{} of {} GB, {}%", root.m.used-gb, root.m.total-gb, root.m.pct); width: 230px; horizontal-alignment: right; color: root.m.pct >= 90 ? Family.danger : Family.muted; font-size: Family.body; vertical-alignment: center; }
+    Text { text: @tr("Main" => "{} of {} GB free, {}%", root.m.free-gb, root.m.total-gb, round(root.left * 100)); width: 230px; horizontal-alignment: right; color: root.m.pct >= 90 ? Family.danger : Family.muted; font-size: Family.body; vertical-alignment: center; }
 }
 
 

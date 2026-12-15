@@ -1,9 +1,10 @@
 //! Flatpak app caches: `~/.var/app/<app-id>/cache` is the app's `XDG_CACHE_HOME`, so the app rebuilds it. Never
-//! `data`, `config` or `.local` next to it (logins, saves). One row per app; an id must match a real folder, so a
-//! caller can only name an installed app, never a path.
+//! `data`, `config` or `.local` next to it (logins, saves), except the Chromium cache folders of Electron apps
+//! inside `config`. One row per app; an id must match a real folder, so a caller can only name an installed app,
+//! never a path.
 use std::{fs, io, path::Path, process::Command};
 
-use super::Item;
+use super::{Item, browsers::CHROMIUM_PROFILE};
 use crate::apps::{WALK_CAP, command_read, walk};
 
 /// Smaller caches are not worth a row (many apps leave an empty `fontconfig`).
@@ -21,6 +22,17 @@ fn real_dir(p: &Path) -> bool {
     fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
 }
 
+/// Electron apps keep Chromium's caches under `config/<App>` (and `config/<App>/Partitions/<p>`), not in `cache/`.
+/// Only a `Cache` with Chromium's own index file counts, so another program's `Cache` folder is never picked.
+fn chromium_caches(app: &Path) -> Vec<std::path::PathBuf> {
+    let children = |dir: std::path::PathBuf| fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
+    children(app.join("config"))
+        .flat_map(|base| std::iter::once(base.clone()).chain(children(base.join("Partitions"))))
+        .filter(|profile| profile.join("Cache/Cache_Data/index").is_file())
+        .flat_map(|profile| CHROMIUM_PROFILE.iter().map(move |n| profile.join(n)))
+        .collect()
+}
+
 /// The cache folders of `id`, which is the name of a real, non-link folder in `~/.var/app` (re-read now, so nothing
 /// else can be named). Empty when there is none.
 fn cache_dirs(home: &Path, id: &str) -> Vec<std::path::PathBuf> {
@@ -31,6 +43,7 @@ fn cache_dirs(home: &Path, id: &str) -> Vec<std::path::PathBuf> {
     let extra = EXTRA.iter().filter(|(a, _)| *a == id).map(|(_, sub)| app.join(sub));
     std::iter::once(app.join("cache"))
         .chain(extra)
+        .chain(chromium_caches(&app))
         // every folder above the target must be a plain folder too, so a link cannot redirect the delete
         .filter(|d| d.ancestors().skip(1).take_while(|a| *a != app).all(real_dir) && real_dir(d))
         .collect()
@@ -131,6 +144,23 @@ mod tests {
         assert_eq!(cache_dirs(&home, "com.stremio.Stremio"), vec![s]);
         assert!(listed("Application ID\norg.big.App\n", "org.big.App"));
         assert!(!listed("org.big.App.Plugin\n", "org.big.App"));
+
+        let config = home.join(".var/app/org.el.App/config");
+        for f in [
+            "El/Cache/Cache_Data/index",
+            "El/Code Cache/js",
+            "El/Partitions/p/Cache/Cache_Data/index",
+            "El/Local Storage/db",
+            "Other/Cache/file",
+        ] {
+            let f = config.join(f);
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, [0u8; 10]).unwrap();
+        }
+        let mut found = cache_dirs(&home, "org.el.App");
+        found.sort();
+        let want = ["El/Cache", "El/Code Cache", "El/Partitions/p/Cache"].map(|p| config.join(p));
+        assert_eq!(found, want);
         let _ = fs::remove_dir_all(&home);
     }
 }
