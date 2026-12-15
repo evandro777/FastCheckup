@@ -1328,6 +1328,11 @@ export component Main inherits Window {
     in property <float> auto-mb;
     in property <string> res-list;
     in property <float> res-mb;
+    // Sums for the Must analyze card headers (set in `set_totals`; Docker's is what a prune frees).
+    in property <float> docker-mb;
+    in property <float> kernels-mb;
+    in property <float> leftovers-mb;
+    in property <float> home-data-mb;
     // Set by Rust once the plan of an action is ready, then the dialog opens. `app-action`: 0 uninstall,
     // 1 move leftover data to the Trash, 2 remove unused Flatpak runtimes,
     // 3 apt autoremove, 4 delete the settings of removed packages, 5 remove an old kernel (`app-id` = its version),
@@ -2685,6 +2690,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Docker");
                             tier: 2;
+                            total: root.docker-mb == 0 ? "" : @tr("Main" => "{} MB", root.docker-mb);
                             if root.docker.length == 0 : Text { text: @tr("Main" => "Docker was not found, or you are not allowed to use it."); wrap: word-wrap; color: Family.muted; }
                             for d in root.docker : Text { text: @tr("Main" => "{}: {} in use, {} can be reclaimed", d.kind, d.size, d.reclaim); wrap: word-wrap; color: Palette.foreground; font-size: Family.body; }
                             if root.docker.length != 0 : HorizontalLayout {
@@ -2714,6 +2720,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Old kernels");
                             tier: 2;
+                            total: root.kernels-mb == 0 ? "" : @tr("Main" => "{} MB", root.kernels-mb);
                             sub: @tr("Main" => "The kernel you are running and the newest one are always kept, so you can always boot. Only the others can be removed.");
                             for k in root.kernels : HorizontalLayout {
                                 padding-left: 12px;
@@ -2734,6 +2741,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Data of uninstalled Flatpaks");
                             tier: 2;
+                            total: root.leftovers-mb == 0 ? "" : @tr("Main" => "{} MB", root.leftovers-mb);
                             empty: root.leftovers.length == 0 ? @tr("Main" => "Nothing to remove.") : "";
                             action: root.leftovers.length > 1 ? @tr("Main" => "Review and clean up...") : "";
                             action-enabled: !root.app-busy;
@@ -2748,6 +2756,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Settings of apps that look uninstalled");
                             tier: 2;
+                            total: root.home-data-mb == 0 ? "" : @tr("Main" => "{} MB", root.home-data-mb);
                             collapsible: root.home-data.length != 0;
                             empty: root.home-data.length == 0 ? @tr("Main" => "Nothing to remove.") : "";
                             Text {

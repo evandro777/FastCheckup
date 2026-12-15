@@ -286,6 +286,7 @@ pub fn apply(ui: &Main, m: usize) {
         size: "1.2GB".into(),
         reclaim: "800MB (66%)".into(),
     }));
+    ui.set_docker_mb([0.0, 1600.0, 1600.0][m]);
     ui.set_trash_count([0, 1, 53][m]);
     ui.set_trash_mb([0.0, 2.0, 640.0][m]);
     ui.set_journal_mb([0.0, 4.0, 512.0][m]);

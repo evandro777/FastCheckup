@@ -896,9 +896,11 @@ fn refresh_storage(ui: &Main, excluded: Vec<String>) {
             .collect();
         // Fullest first, so the disk that needs attention is on top and a short list can hide the rest.
         mounts.sort_by_key(|m| (std::cmp::Reverse(m.pct), m.path.to_lowercase()));
+        let mut docker_bytes = 0u64;
         let docker: Vec<Dock> = scan
             .docker
             .into_iter()
+            .inspect(|d| docker_bytes += d.reclaimable_bytes)
             .map(|d| Dock {
                 kind: d.kind.into(),
                 size: d.size.into(),
@@ -922,6 +924,7 @@ fn refresh_storage(ui: &Main, excluded: Vec<String>) {
             ui.set_browsers(rows(scan.browsers));
             ui.set_flatpak_caches(rows(scan.flatpak_caches));
             ui.set_docker(ModelRc::new(VecModel::from(docker)));
+            ui.set_docker_mb(mb(docker_bytes));
             ui.set_trash_count(scan.trash_count as i32);
             ui.set_trash_mb(mb(scan.trash_size));
             ui.set_journal_mb(mb(scan.journal));
@@ -1731,6 +1734,11 @@ pub fn show_memory(ui: &Main, m: &health::Memory, crashed: bool) {
 /// tile and the dialog agree.
 pub fn set_totals(ui: &Main) {
     ui.set_fullest_pct(ui.get_mounts().iter().map(|m| m.pct).max().unwrap_or(0));
+    let sum = |it: &mut dyn Iterator<Item = f32>| (it.sum::<f32>() * 10.0).round() / 10.0;
+    // Only the kernels that can go: the two kept ones are not what a clean-up frees.
+    ui.set_kernels_mb(sum(&mut ui.get_kernels().iter().filter(|k| !k.keep).map(|k| k.size_mb)));
+    ui.set_leftovers_mb(sum(&mut ui.get_leftovers().iter().map(|l| l.size_mb)));
+    ui.set_home_data_mb(sum(&mut ui.get_home_data().iter().map(|l| l.size_mb)));
 }
 
 /// Reads the boot data off the UI thread: `systemd-analyze` and `efibootmgr` take a few hundred milliseconds.
