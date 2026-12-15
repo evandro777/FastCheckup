@@ -2,7 +2,7 @@
 //! zero, one or many rows without scanning or touching the real system.
 use slint::{Model, ModelRc, SharedString, VecModel};
 
-use crate::{bulk::short_name, *};
+use crate::{bulk::short_name, security_page::set_findings, *};
 
 /// 0 empty, 1 single, 2 many; `None` when the variable is unset or unknown.
 pub fn mode() -> Option<usize> {

@@ -96,9 +96,15 @@ pub fn clear(home: &Path, id: &str) -> io::Result<()> {
     if listed(&ps, id) {
         return Err(io::Error::other("the app is open, close it first"));
     }
+    empty_dirs(&dirs)
+}
+
+/// Removes what is inside each folder and keeps the folders. Links are removed, never followed. Keeps going after a
+/// failure and returns the first one.
+pub(super) fn empty_dirs(dirs: &[std::path::PathBuf]) -> io::Result<()> {
     let mut first = Ok(());
     for dir in dirs {
-        for e in fs::read_dir(&dir)?.flatten() {
+        for e in fs::read_dir(dir)?.flatten() {
             let p = e.path();
             let done = if real_dir(&p) {
                 fs::remove_dir_all(&p)
@@ -161,6 +167,20 @@ mod tests {
         found.sort();
         let want = ["El/Cache", "El/Code Cache", "El/Partitions/p/Cache"].map(|p| config.join(p));
         assert_eq!(found, want);
+
+        // Emptying keeps the cache folders and never touches the data next to them.
+        let outside = home.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("keep"), [0u8; 1]).unwrap();
+        std::os::unix::fs::symlink(&outside, config.join("El/Cache/link")).unwrap();
+        empty_dirs(&found).unwrap();
+        assert!(
+            found
+                .iter()
+                .all(|d| d.is_dir() && fs::read_dir(d).unwrap().next().is_none())
+        );
+        assert!(config.join("El/Local Storage/db").exists() && config.join("Other/Cache/file").exists());
+        assert!(outside.join("keep").exists());
         let _ = fs::remove_dir_all(&home);
     }
 }

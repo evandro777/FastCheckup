@@ -236,7 +236,8 @@ pub fn scan_nmap() -> io::Result<Option<Vec<Host>>> {
         return Ok(None);
     };
     let out = Command::new("nmap")
-        .args(["-F", "--open", "-T4", "-oG", "-", &cidr(own)])
+        // The host timeout is what ends the scan on a network that drops probes: there is no other limit and no Stop.
+        .args(["-F", "--open", "-T4", "--host-timeout", "20s", "-oG", "-", &cidr(own)])
         .output()?;
     if !out.status.success() {
         return Err(io::Error::other(

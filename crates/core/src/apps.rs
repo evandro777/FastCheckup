@@ -635,7 +635,7 @@ pub fn trash_home_data(dirs: &Dirs, id: &str) -> io::Result<()> {
     {
         return Err(io::Error::other("an installed app uses it now, scan again"));
     }
-    command_ok(Command::new("gio").args(["trash", "--"]).arg(path)).map(drop)
+    trash([path])
 }
 
 pub fn scan(dirs: &Dirs, stale_months: u32) -> Scan {
@@ -876,8 +876,8 @@ pub fn autoremove() -> io::Result<()> {
 }
 
 /// Deletes the config files of packages that are already removed.
-pub fn purge_residual() -> io::Result<()> {
-    let pkgs = residual_configs();
+/// Purges exactly `pkgs`, the list the caller has just compared with what the dialog showed.
+pub fn purge_residual(pkgs: &[String]) -> io::Result<()> {
     if pkgs.is_empty() {
         return Err(io::Error::other("nothing to remove, scan again"));
     }
@@ -987,6 +987,12 @@ pub(crate) fn plain(name: &str) -> bool {
     matches!(parts.next(), Some(std::path::Component::Normal(_))) && parts.next().is_none()
 }
 
+/// The one place that sends files to the Trash (`gio` follows `XDG_DATA_HOME`, which the Flatpak host copy no longer sets).
+/// Callers have already checked every path.
+pub(crate) fn trash<P: AsRef<std::ffi::OsStr>>(paths: impl IntoIterator<Item = P>) -> io::Result<()> {
+    command_ok(Command::new("gio").args(["trash", "--"]).args(paths)).map(drop)
+}
+
 /// Moves `root/name` to the Trash. `name` must be one plain path component, so nothing outside `root` can be named.
 pub(crate) fn trash_in(root: &Path, name: &str) -> io::Result<()> {
     if !plain(name) {
@@ -996,7 +1002,7 @@ pub(crate) fn trash_in(root: &Path, name: &str) -> io::Result<()> {
     if fs::symlink_metadata(&path).is_err() {
         return Err(io::Error::other("file is gone, scan again"));
     }
-    command_ok(Command::new("gio").args(["trash", "--"]).arg(path)).map(drop)
+    trash([path])
 }
 
 /// Data of a Flatpak that is no longer installed. Re-checked: it may have been reinstalled since the scan.

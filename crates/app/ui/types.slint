@@ -1,0 +1,227 @@
+// The data shapes Rust fills the window with. No layout and no logic here: `main.slint` imports them and exports
+// them again, so the Rust side still finds them as `Main`'s neighbours.
+
+// One startup entry. `state`: 0 enabled, 1 disabled (by anyone).
+export struct Row {
+    file: string,
+    name: string,
+    comment: string,
+    exec: string,
+    icon: image,
+    delay: int,
+    source: string,
+    target: string,
+    essential: bool,
+    state: int,
+    duplicate-of: string,
+}
+
+// `kind`: 0 disabled, 1 restored, 2 changed, 3 removed, 4 delay changed.
+export struct HistoryRow {
+    time: string,
+    kind: int,
+    name: string,
+}
+
+// One systemd service. `enabled`: starts at boot; `active`: running now; `secs`: start time, 0 when unknown.
+export struct Svc {
+    unit: string,
+    description: string,
+    enabled: bool,
+    active: bool,
+    secs: float,
+    essential: bool,
+    background: bool,
+    package: string,
+    packaged: bool,
+    delay: float,
+    triggers: string,
+    memory-mb: float,
+    cpu-secs: float,
+    failed: bool,
+    restarts: int,
+    doc-url: string,
+    man: string,
+    sysv: bool,
+}
+
+// One installed app. `source`: 0 Debian package, 1 Flatpak, 2 AppImage, 3 other launcher (no package owns it; report only). `last` is a date, "" when unknown (no data
+// folder was found, which is not the same as unused). `group` indexes Tr.group, -1 when no other app does the same job.
+export struct AppRow {
+    id: string,
+    name: string,
+    source: int,
+    size-mb: float,
+    manual: bool,
+    essential: bool,
+    last: string,
+    stale: bool,
+    group: int,
+    group-count: int,
+    icon: image,
+}
+
+// An installed kernel. `version` has no flavour, e.g. 7.0.0-28. `keep`: never offered for removal.
+export struct Kern {
+    running: bool,
+    keep: bool,
+    version: string,
+    size-mb: float,
+}
+
+// A Timeshift snapshot (`2026-11-09_11-17-04`). `keep`: never offered for deletion (recent, or one of the newest).
+export struct Snap {
+    name: string,
+    keep: bool,
+}
+
+// A mounted filesystem on the Space page, sizes in GB. `pct` is how full it is; `free-gb` is what is left.
+export struct Mnt {
+    path: string,
+    free-gb: float,
+    total-gb: float,
+    pct: int,
+}
+
+// One line of the bulk clean-up dialog. `action` is the code listed at `app-action`; `cmd` is the command line shown for
+// it ("" for the root steps, which share one line); `on` is the tick.
+export struct BulkRow {
+    action: int,
+    id: string,
+    // What the row shows: `id` cut to its last folders when it is a long path.
+    name: string,
+    size-mb: float,
+    on: bool,
+    cmd: string,
+    // Packages or runtimes the row removes, joined with ", "; "" for the others.
+    detail: string,
+}
+
+export struct Left {
+    id: string,
+    // Folder or file the Open button shows (see `open-path`); "" when the row has none.
+    path: string,
+    size-mb: float,
+    last: string,
+    // Old tool versions only: 0 can go, 1 newest, 2 a game uses it, 3 Steam manages it, 4 Steam's default tool.
+    keep: int,
+    // Names of the games set to use this tool, joined with ", "; "" when none.
+    used: string,
+}
+
+// One row of `docker system df`; the texts are Docker's own.
+export struct Dock {
+    kind: string,
+    size: string,
+    reclaim: string,
+}
+
+// `kind`: 0 firmware, 1 loader, 2 kernel, 3 initrd, 4 userspace.
+export struct Phase {
+    kind: int,
+    secs: float,
+}
+
+// One application in the Overview's "Right now" list; `cpu` is a share of the whole computer.
+export struct PerfApp {
+    name: string,
+    procs: int,
+    cpu: float,
+    mem-mb: float,
+}
+
+// A disk on the Disk health page. `state`: 0 not checked, 1 passed, 2 failed, 3 could not read, 4 checking.
+export struct Disk {
+    name: string,
+    model: string,
+    size: string,
+    // 0 SSD, 1 hard drive, 2 NVMe, 3 USB.
+    kind: int,
+    // One text per block, so a block selects and copies in one go: `info` the partitions, `problems` failed mounts and kernel errors.
+    info: string,
+    // Lines in `info`, for the "Show partitions" link.
+    parts: int,
+    problems: string,
+    state: int,
+    reallocated: int,
+    pending: int,
+    uncorrectable: int,
+    crc: int,
+    // NVMe disks report wear instead of ATA counters; `nvme` picks the text.
+    nvme: bool,
+    used: int,
+    spare: int,
+    error: string,
+}
+
+// A line on the Security page. `code` picks the sentence (see `Tr.finding-line`); `level`: 0 information, 1 worth a look, 2 suspicious.
+export struct Finding {
+    code: int,
+    level: int,
+    subject: string,
+    extra: string,
+    n: int,
+    // Topic, set in Rust (`finding_group`); the page shows a heading where it changes.
+    group: int,
+    // Application the finding belongs to, "" when none: rows sharing it sit under one header with its icon and the
+    // executable path (set in Rust).
+    app: string,
+    icon: image,
+    path: string,
+}
+
+// System page: a card with a title and label/value rows. A row with an empty label shows only the value.
+export struct SysRow {
+    label: string,
+    value: string,
+}
+
+export struct SysGroup {
+    title: string,
+    rows: [SysRow],
+}
+
+// A device found by the manual network scan. `kind`: 0 unknown, 1 router, 2 this computer, 3 TV or speaker, 4 printer,
+// 5 camera, 6 computer or server, 7 phone or tablet (a guess, see core::lan::kind_of). `ports` are the ordinary open
+// ports and `risky-ports` the risky ones, both built in Rust; `shared` counts other addresses with the same MAC.
+export struct LanHost {
+    ip: string,
+    mac: string,
+    name: string,
+    vendor: string,
+    model: string,
+    kind: int,
+    shared: int,
+    ports: string,
+    risky-ports: string,
+    risky: bool,
+}
+
+// A recommended scanner: what to run is shown as text, never executed by the app.
+export struct SecTool {
+    name: string,
+    cmd: string,
+    installed: bool,
+}
+
+// A unit on the critical chain. `frac` is took / the longest took, for the bar.
+export struct Link {
+    unit: string,
+    at: float,
+    took: float,
+    frac: float,
+    optional: bool,
+    slowest: bool,
+    mount: bool,
+}
+
+// `loader`: 0 GRUB, 1 systemd-boot, 2 unknown. `timeout` is -1 when unset.
+export struct Grub {
+    loader: int,
+    efi: bool,
+    timeout: int,
+    style: string,
+    overridden: string,
+    windows: bool,
+    has-backup: bool,
+}

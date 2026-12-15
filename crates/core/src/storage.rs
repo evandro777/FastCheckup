@@ -21,7 +21,7 @@ pub use steam::{Keep, Version};
 use steam::{all_old_versions, leftover_dirs, steam_games, steam_leftovers, steam_libraries, steam_roots};
 
 use crate::{
-    apps::{APT_GET, WALK_CAP, command_ok, command_read, now, parse_size, plain, trash_in, walk},
+    apps::{APT_GET, WALK_CAP, command_ok, command_read, now, parse_size, plain, trash, trash_in, walk},
     services::{pkexec_output, pkexec_run},
 };
 
@@ -144,12 +144,26 @@ fn cache_dir(home: &Path) -> PathBuf {
     home.join(".cache")
 }
 
+/// `gio trash` puts files in `$XDG_DATA_HOME/Trash`, so the scan must look there too. The variable is read only for the
+/// real home: a test's fake home must never reach the real Trash.
+fn trash_dir(home: &Path) -> PathBuf {
+    let real = std::env::var_os("HOME").is_some_and(|h| Path::new(&h) == home);
+    trash_dir_from(home, real, std::env::var_os("XDG_DATA_HOME").map(PathBuf::from))
+}
+
+fn trash_dir_from(home: &Path, real_home: bool, xdg_data_home: Option<PathBuf>) -> PathBuf {
+    xdg_data_home
+        .filter(|p| real_home && p.is_absolute())
+        .unwrap_or_else(|| home.join(".local/share"))
+        .join("Trash")
+}
+
 fn trash_files(home: &Path) -> PathBuf {
-    home.join(".local/share/Trash/files")
+    trash_dir(home).join("files")
 }
 
 fn trash_info(home: &Path) -> PathBuf {
-    home.join(".local/share/Trash/info")
+    trash_dir(home).join("info")
 }
 
 /// `DeletionDate=2026-11-09T11:17:04` of a `.trashinfo` as epoch seconds. `None` when missing or malformed, so such an
@@ -239,19 +253,22 @@ pub fn delete_trash_entry(home: &Path, name: &str, days: u32) -> io::Result<()> 
     fs::remove_file(info)
 }
 
+/// Single quotes: names can hold spaces and `$`; a `'` inside is closed, escaped and reopened.
+fn shell_quote(p: &Path) -> String {
+    format!("'{}'", p.to_string_lossy().replace('\'', r"'\''"))
+}
+
 /// The Trash command line shown for `delete_trash_entry`.
 pub fn trash_entry_command(home: &Path, name: &str) -> String {
-    // Single quotes: Trash names can hold spaces and `$`; a `'` inside is closed, escaped and reopened.
-    let quote = |p: PathBuf| format!("'{}'", p.to_string_lossy().replace('\'', r"'\''"));
     format!(
         "rm -r {} {}",
-        quote(trash_files(home).join(name)),
-        quote(trash_info(home).join(format!("{name}.trashinfo")))
+        shell_quote(&trash_files(home).join(name)),
+        shell_quote(&trash_info(home).join(format!("{name}.trashinfo")))
     )
 }
 
 /// One root step of the bulk clean-up. Fixed text, no ids, so nothing needs quoting.
-fn root_step(action: i32) -> Option<String> {
+pub fn root_step(action: i32) -> Option<String> {
     Some(match action {
         3 => format!("{APT_GET} autoremove -y"),
         16 => format!("{APT_GET} clean"),
@@ -681,7 +698,7 @@ pub fn trash_duplicate(home: &Path, copy: &str, original: &str) -> io::Result<()
     if !same_bytes(Path::new(copy), Path::new(original))? {
         return Err(io::Error::other("the files differ now, scan again"));
     }
-    command_ok(Command::new("gio").args(["trash", "--", copy])).map(drop)
+    trash([copy])
 }
 
 /// Timeshift snapshot names, oldest first, from the readable snapshot folders. Btrfs mode keeps them in a top-level
@@ -913,22 +930,41 @@ pub fn docker_usage() -> Vec<DockerRow> {
 }
 
 /// `df -P -B1` rows: device, total, used, available, capacity, mount point (which may hold spaces).
+/// One row per block device: btrfs subvolumes (`/` and `/home`) share one pool, so they are the same disk. The
+/// shortest mount path is kept.
 fn parse_df(text: &str) -> Vec<Mount> {
-    text.lines()
-        .filter_map(|l| {
-            let f: Vec<&str> = l.split_whitespace().collect();
-            let (total, used) = (f.get(1)?.parse().ok()?, f.get(2)?.parse().ok()?);
-            let free = f.get(3)?.parse().ok()?;
-            let path = f.get(5..)?.join(" ");
-            // Running AppImages mount a read-only image (always 100%) and /sys holds firmware variables: not disks.
-            (total > 0 && !path.starts_with("/tmp/.mount_") && !path.starts_with("/sys/")).then_some(Mount {
-                path,
-                total,
-                used,
-                free,
-            })
-        })
-        .collect()
+    let mut out: Vec<(&str, Mount)> = vec![];
+    for l in text.lines() {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        let (Some(total), Some(used), Some(free)) = (
+            f.get(1).and_then(|v| v.parse().ok()),
+            f.get(2).and_then(|v| v.parse().ok()),
+            f.get(3).and_then(|v| v.parse().ok()),
+        ) else {
+            continue;
+        };
+        let Some(rest) = f.get(5..) else { continue };
+        let path = rest.join(" ");
+        // Running AppImages mount a read-only image (always 100%) and /sys holds firmware variables: not disks.
+        if total == 0 || path.starts_with("/tmp/.mount_") || path.starts_with("/sys/") {
+            continue;
+        }
+        let mount = Mount {
+            path,
+            total,
+            used,
+            free,
+        };
+        match out
+            .iter_mut()
+            .find(|(dev, _)| f[0].starts_with("/dev/") && *dev == f[0])
+        {
+            Some((_, kept)) if mount.path.len() < kept.path.len() => *kept = mount,
+            Some(_) => {}
+            None => out.push((f[0], mount)),
+        }
+    }
+    out.into_iter().map(|(_, m)| m).collect()
 }
 
 fn mounts() -> Vec<Mount> {
@@ -1106,7 +1142,7 @@ pub fn trash_build(home: &Path, path: &str) -> io::Result<()> {
     if !(clean && real && is_build(p)) {
         return Err(io::Error::other("not a build folder any more, scan again"));
     }
-    command_ok(Command::new("gio").args(["trash", "--"]).arg(p)).map(drop)
+    trash([p])
 }
 
 /// An old tool version found by the scan. Re-checked by listing again (a few capped walks, only on a click), so
@@ -1120,7 +1156,7 @@ pub fn trash_old_version(home: &Path, path: &str) -> io::Result<()> {
     if !listed || !Path::new(path).is_absolute() {
         return Err(io::Error::other("not an old version any more, scan again"));
     }
-    command_ok(Command::new("gio").args(["trash", "--"]).arg(path)).map(drop)
+    trash([path])
 }
 
 /// The folders `gio trash` takes for a leftover row: its prefix and shader cache (`path` = `<steamapps>/<dir>/<appid>`).
@@ -1144,7 +1180,7 @@ pub fn trash_steam_leftover(home: &Path, path: &str) -> io::Result<()> {
     if paths.is_empty() || !steam_leftovers(&roots, &libs).iter().any(|i| i.path == path) {
         return Err(io::Error::other("not a Steam leftover any more, scan again"));
     }
-    command_ok(Command::new("gio").args(["trash", "--"]).args(paths)).map(drop)
+    trash(paths)
 }
 
 pub fn trash_installer(home: &Path, file: &str) -> io::Result<()> {
@@ -1154,8 +1190,26 @@ pub fn trash_installer(home: &Path, file: &str) -> io::Result<()> {
     trash_in(&downloads(home), file)
 }
 
-pub fn empty_trash() -> io::Result<()> {
-    command_ok(Command::new("gio").args(["trash", "--empty"])).map(drop)
+/// Empties the Trash of the home folder, the one the page counts. `gio trash --empty` would also empty the Trash of
+/// every other mounted disk, which is never listed here.
+pub fn empty_trash(home: &Path) -> io::Result<()> {
+    let dirs: Vec<PathBuf> = [trash_files(home), trash_info(home)]
+        .into_iter()
+        .filter(|d| fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
+        .collect();
+    let done = flatpak::empty_dirs(&dirs);
+    // Size records of the entries just removed; a reader rebuilds the file.
+    let _ = fs::remove_file(trash_dir(home).join("directorysizes"));
+    done
+}
+
+/// The command line shown for `empty_trash`.
+pub fn empty_trash_command(home: &Path) -> String {
+    format!(
+        "find {} {} -mindepth 1 -delete",
+        shell_quote(&trash_files(home)),
+        shell_quote(&trash_info(home))
+    )
 }
 
 /// Deletes `~/.cache/name` for good: caches are rebuilt by their app, so the Trash would only hold junk.
@@ -1464,6 +1518,12 @@ mod tests {
             (m[1].path.as_str(), m[1].total, m[1].used, m[1].free),
             ("/mnt/my data", 2000, 1900, 100)
         );
+        // Two subvolumes of one device are one disk; a share that is not a /dev device is never merged.
+        let text = "Filesystem 1-blocks Used Available Capacity Mounted on\n\
+                    /dev/nvme0n1p2 1000 900 100 90% /\n/dev/nvme0n1p2 1000 900 100 90% /home\n\
+                    srv:/a 10 1 9 10% /mnt/a\nsrv:/a 10 1 9 10% /mnt/b\n";
+        let paths: Vec<_> = parse_df(text).into_iter().map(|m| m.path).collect();
+        assert_eq!(paths, ["/", "/mnt/a", "/mnt/b"]);
     }
 
     #[test]
@@ -1611,6 +1671,43 @@ mod tests {
         let c = coredumps(&dir);
         assert_eq!((c.size, c.count, c.top.as_str()), (160, 3, "opencam"));
         assert_eq!(coredumps(&dir.join("missing")), Coredumps::default());
+    }
+
+    #[test]
+    fn the_trash_follows_xdg_data_home_for_the_real_home_only() {
+        let (home, xdg) = (Path::new("/home/u"), || Some(PathBuf::from("/data")));
+        assert_eq!(trash_dir_from(home, true, xdg()), Path::new("/data/Trash"));
+        // A test's fake home, a relative value or no value all use the default place.
+        assert_eq!(
+            trash_dir_from(home, false, xdg()),
+            Path::new("/home/u/.local/share/Trash")
+        );
+        assert_eq!(
+            trash_dir_from(home, true, Some("data".into())),
+            Path::new("/home/u/.local/share/Trash")
+        );
+        assert_eq!(
+            trash_dir_from(home, true, None),
+            Path::new("/home/u/.local/share/Trash")
+        );
+    }
+
+    #[test]
+    fn emptying_the_trash_clears_files_and_info_and_keeps_the_folders() {
+        let home = tmp("empty-trash");
+        touch(&trash_files(&home).join("a/f"), 10);
+        touch(&trash_files(&home).join(".hidden"), 10);
+        fs::create_dir_all(trash_info(&home)).unwrap();
+        fs::write(trash_info(&home).join("a.trashinfo"), "[Trash Info]\n").unwrap();
+        fs::write(trash_dir(&home).join("directorysizes"), "1 2 a\n").unwrap();
+        empty_trash(&home).unwrap();
+        assert!(trash_files(&home).is_dir() && trash_info(&home).is_dir());
+        assert!(fs::read_dir(trash_files(&home)).unwrap().next().is_none());
+        assert!(fs::read_dir(trash_info(&home)).unwrap().next().is_none());
+        assert!(!trash_dir(&home).join("directorysizes").exists());
+        // No Trash at all is not an error.
+        assert!(empty_trash(&tmp("no-trash")).is_ok());
+        assert!(empty_trash_command(&home).ends_with("/info' -mindepth 1 -delete"));
     }
 
     #[test]

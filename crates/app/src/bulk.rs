@@ -44,9 +44,9 @@ pub(crate) fn tier(action: i32) -> i32 {
     }
 }
 
-/// Root steps run together in one `pkexec` (see `storage::run_root`).
+/// Root steps run together in one `pkexec` (see `storage::run_root`): the ones it has a script line for.
 fn is_root_step(action: i32) -> bool {
-    matches!(action, 3 | 10 | 16 | 22 | 24)
+    storage::root_step(action).is_some()
 }
 
 /// One action of the Apps and Storage pages. `action`/`source` as in `main.slint`; shared by a single click and the bulk run.
@@ -73,13 +73,16 @@ pub(crate) fn run_action(action: i32, source: i32, id: &str) -> std::io::Result<
         (15, _) => apps::trash_home_data(&d, id),
         (2, _) => apps::remove_unused_flatpak(),
         (3, _) => autoremove_unchanged().and_then(|()| apps::autoremove()),
-        (4, _) => apps::purge_residual(),
+        (4, _) => {
+            let live = apps::residual_configs();
+            removal_unchanged(&live).and_then(|()| apps::purge_residual(&live))
+        }
         (5, _) => apps::kernel_plan(id)
             .and_then(|(_, p)| removal_unchanged(&p.removes))
             .and_then(|()| apps::remove_kernel(id)),
         (6, _) => storage::trash_build(&d.home, id),
         (7, _) => storage::trash_installer(&d.home, id),
-        (8, _) => storage::empty_trash(),
+        (8, _) => storage::empty_trash(&d.home),
         (9, _) => storage::clear_cache(&d.home, id),
         (21, _) => storage::clear_pycaches(&d.home, id),
         (23, _) => storage::browsers::clear(&d.home, id),
