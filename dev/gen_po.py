@@ -550,7 +550,7 @@ T = [
     ("AboutCard", "Author: {}", ["Autor: {}"]),
     ("AboutCard", "License: {}", ["Licença: {}"]),
     ("AboutCard", "Close", ["Fechar"]),
-    ("Main", "A light and fast Linux system inspector. It shows what is slow, large, unused or exposed, and you act on each item yourself.", ["Um inspetor de sistema Linux leve e rápido. Mostra o que está lento, grande, sem uso ou exposto, e você age em cada item por conta própria."]),
+    ("Main", "A light and fast Linux system inspector. It shows what is slow, large, unused or exposed. You choose what to clean, and every clean-up lists what goes and its size first.", ["Um inspetor de sistema Linux leve e rápido. Mostra o que está lento, grande, sem uso ou exposto. Você escolhe o que limpar, e toda limpeza mostra antes o que sai e o tamanho."]),
     ("Main", "Release", ["Lançamento"]),
     ("Main", "Release date", ["Data de lançamento"]),
     ("Main", "Boot mode", ["Modo de boot"]),

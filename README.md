@@ -1,7 +1,7 @@
 # <img src="packaging/io.github.evandro777.FastCheckup.svg" width="36" height="36" alt=""> FastCheckup
 
 A light and fast Linux app that **shows what is slow, large, unused or exposed** on your computer, and lets you act on
-each item one at a time. It never cleans everything in one click. Built with Rust + Slint. GPL-3.0-or-later.
+it: one item at a time, or several together after a review that lists what goes and how much space it frees. Nothing runs before you confirm. Built with Rust + Slint. GPL-3.0-or-later.
 
 ![FastCheckup Overview](docs/screenshots/overview.png)
 

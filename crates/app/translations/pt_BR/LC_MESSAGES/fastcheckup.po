@@ -2168,8 +2168,8 @@ msgid "Close"
 msgstr "Fechar"
 
 msgctxt "Main"
-msgid "A light and fast Linux system inspector. It shows what is slow, large, unused or exposed, and you act on each item yourself."
-msgstr "Um inspetor de sistema Linux leve e rápido. Mostra o que está lento, grande, sem uso ou exposto, e você age em cada item por conta própria."
+msgid "A light and fast Linux system inspector. It shows what is slow, large, unused or exposed. You choose what to clean, and every clean-up lists what goes and its size first."
+msgstr "Um inspetor de sistema Linux leve e rápido. Mostra o que está lento, grande, sem uso ou exposto. Você escolhe o que limpar, e toda limpeza mostra antes o que sai e o tamanho."
 
 msgctxt "Main"
 msgid "Release"

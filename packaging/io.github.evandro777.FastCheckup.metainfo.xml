@@ -10,7 +10,7 @@
     </developer>
     <url type="homepage">https://github.com/evandro777/FastCheckup</url>
     <description>
-        <p>FastCheckup shows what is slow, large, unused or exposed on your computer and lets you act on each item one at a time. Nothing changes until you confirm it, most changes can be undone, and every change is logged in History.</p>
+        <p>FastCheckup shows what is slow, large, unused or exposed on your computer and lets you act on it, one item at a time or several together after a review that lists what goes and its size. Nothing changes until you confirm it, most changes can be undone, and every change is logged in History.</p>
         <ul>
             <li>Speed: startup entries, services and where boot time goes</li>
             <li>Space: caches, build folders, old installers and leftovers, sorted by how safe they are to remove</li>

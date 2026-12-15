@@ -5,7 +5,7 @@ Notes for AI agents and contributors. Read this before changing anything.
 ## What this is
 
 A **light and fast** Linux system inspector in Rust + Slint. It reports what is slow, large, unused or exposed and the
-user acts on each item individually (no blind "fix all"; the Safe and Almost safe tabs and four Must analyze lists, recent builds, recent Cargo, Steam leftovers and Flatpak data, have a "Review and clean up..." dialog where every item can be unticked). Priorities: fast start, low memory, simplicity.
+user chooses what to act on, one item or several, and every action shows first what goes and how much space it frees (no blind "fix all"; the Safe and Almost safe tabs and four Must analyze lists, recent builds, recent Cargo, Steam leftovers and Flatpak data, have a "Review and clean up..." dialog where every item can be unticked). Priorities: fast start, low memory, simplicity.
 The modules so far are Startup, Services, Boot and Apps.
 
 ## Layout
