@@ -59,6 +59,70 @@ fn left(i: usize, what: &str) -> Left {
     }
 }
 
+/// Three Docker projects (one with running containers, one with volumes, one with no project) for the many mode,
+/// the first of them for single.
+fn docker_groups(m: usize) -> ModelRc<DockerGroup> {
+    let item = |id: &str, path: &str, mb: f32, note: &str| Left {
+        id: id.into(),
+        path: path.into(),
+        size_mb: mb,
+        last: note.into(),
+        keep: 0,
+        used: "".into(),
+    };
+    let containers = |n: usize, prefix: &str| -> ModelRc<Left> {
+        fixed(n, |i| {
+            item(
+                &format!("{prefix}-web-{i}, 2026-11-2{i} 09:15"),
+                &format!("{prefix}-web-{i}"),
+                12.0 * (i + 1) as f32,
+                "nginx:alpine · Exited (137) 3 weeks ago",
+            )
+        })
+    };
+    let images = |n: usize, service: &str| -> ModelRc<Left> {
+        fixed(n, |i| {
+            item(
+                &format!("{service} (7dab9765f2e{i}), 2026-12-{:02} 14:29", 28 - i),
+                &format!("7dab9765f2e{i}"),
+                300.0 + i as f32,
+                "8 months ago, shares 140.1MB with other images",
+            )
+        })
+    };
+    let volumes = |n: usize| -> ModelRc<Left> {
+        fixed(n, |i| {
+            item(
+                &format!("vol-{i}-bd060d809bc0407f1d8528b2aa77202f188d2f4efd1618bfa0a428df0d02b625"),
+                &format!("vol-{i}"),
+                1.5 + i as f32,
+                "",
+            )
+        })
+    };
+    let group = |name: &str, running: bool, c: usize, i: usize, v: usize, size: f32, frac: f32| DockerGroup {
+        name: name.into(),
+        running: if running {
+            "brasil-em-dados-go, feedz-engagement-redis-1".into()
+        } else {
+            "".into()
+        },
+        containers: containers(c, name),
+        images: images(i, "php"),
+        volumes: volumes(v),
+        kept: fixed(i.min(3), |n| format!("7dab9765f2e{n}").into()),
+        size_mb: size,
+        volumes_mb: v as f32 * 3.0,
+        frac,
+    };
+    let all = vec![
+        group("teste-tecnico-thierry", false, 8, 9, 7, 3400.0, 1.0),
+        group("feedz-engagement", true, 1, 4, 0, 640.0, 0.19),
+        group("", false, 3, 4, 30, 210.0, 0.06),
+    ];
+    ModelRc::new(VecModel::from(all.into_iter().take([0, 1, 3][m]).collect::<Vec<_>>()))
+}
+
 pub fn apply(ui: &Main, m: usize) {
     ui.set_rows(model(m, |i| Row {
         file: format!("app{i}.desktop").into(),
@@ -206,6 +270,11 @@ pub fn apply(ui: &Main, m: usize) {
         version: format!("7.0.0-{}", 38 - i).into(),
         size_mb: 310.0,
     }));
+    ui.set_kernel_leftovers(model(m, |i| Left {
+        last: format!("linux-hwe-7.0-headers-7.0.0-{0} linux-hwe-7.0-tools-7.0.0-{0}", 34 - i).into(),
+        id: format!("7.0.0-{}", 34 - i).into(),
+        ..left(i, "kernel")
+    }));
     ui.set_leftovers(model(m, |i| left(i, "flatpak-data")));
     ui.set_home_data(model(m, |i| left(i, ".config/vlc")));
     ui.set_stale_startup(model(m, |i| Left {
@@ -287,6 +356,9 @@ pub fn apply(ui: &Main, m: usize) {
         reclaim: "800MB (66%)".into(),
     }));
     ui.set_docker_mb([0.0, 1600.0, 1600.0][m]);
+    ui.set_docker_since(if m == 0 { "" } else { "2026-12-10 11:34" }.into());
+    ui.set_docker_cache(if m == 0 { "" } else { "2026-11-02" }.into());
+    ui.set_docker_groups(docker_groups(m));
     ui.set_trash_count([0, 1, 53][m]);
     ui.set_trash_mb([0.0, 2.0, 640.0][m]);
     ui.set_journal_mb([0.0, 4.0, 512.0][m]);
@@ -792,6 +864,18 @@ pub fn state(ui: &Main, page: i32, state: &str) {
             1 => 620.0,
             _ => 900.0,
         }),
+        // A confirm dialog with far more text than fits: the buttons must stay visible.
+        (10, "longconfirm") => {
+            let names: Vec<String> = (0..140)
+                .map(|i| format!("linux-modules-extra-6.8.0-{i}-generic"))
+                .collect();
+            ui.set_app_action(4);
+            ui.set_app_id("apt-purge-configs".into());
+            ui.set_app_cmd(format!("pkexec apt-get purge -y {}", names.join(" ")).into());
+            ui.set_app_note(format!("It will also remove: {}", names.join(", ")).into());
+            ui.set_app_freed(0.022);
+            ui.set_app_confirming(true);
+        }
         (10, "dumpconfirm") => {
             ui.set_app_action(22);
             ui.set_app_id("coredumps".into());
@@ -799,6 +883,54 @@ pub fn state(ui: &Main, page: i32, state: &str) {
             ui.set_app_freed(1850.0);
             ui.set_app_confirming(true);
         }
+        // Must analyze scrolled down to the Docker cards.
+        (10, "docker") => {
+            ui.set_store_group(2);
+            ui.set_space_scroll(match ui.get_docker_groups().row_count() {
+                0 => 450.0,
+                1 => 900.0,
+                _ => 1620.0,
+            });
+        }
+        // The review of the first Docker project.
+        (10, "dockeropen") => {
+            ui.set_store_group(2);
+            ui.set_docker_expanded(true);
+            ui.set_space_scroll(1620.0);
+        }
+        (10, "dockerreview") => {
+            // As `on_docker_review` builds it (that one rescans first when the scan is stale, which a fixture always is).
+            let Some(g) = ui.get_docker_groups().row_data(0) else {
+                return;
+            };
+            let tr = ui.global::<Tr>();
+            let mut rows = Vec::new();
+            for (action, list) in [(27, g.containers), (28, g.images), (29, g.volumes)] {
+                for l in list.iter() {
+                    rows.push(BulkRow {
+                        action,
+                        size_mb: l.size_mb,
+                        on: action != 29 && !(action == 28 && g.kept.iter().any(|p| p == l.path)),
+                        cmd: format!("docker {} {}", ["rm", "rmi", "volume rm"][action as usize - 27], l.path).into(),
+                        detail: "".into(),
+                        name: tr.invoke_docker_row(action, l.id.clone()),
+                        id: l.path.clone(),
+                    });
+                }
+            }
+            ui.set_store_group(2);
+            ui.set_bulk_title(format!("Docker: {}", g.name).into());
+            ui.set_bulk_tier(2);
+            ui.set_bulk(ModelRc::new(VecModel::from(rows)));
+            show_bulk(ui);
+            ui.set_bulk_confirming(true);
+        }
+        // The Safe tab scrolled to its end: the kernel leftovers.
+        (10, "kernels") => ui.set_space_scroll(match ui.get_kernel_leftovers().row_count() {
+            0 => 700.0,
+            1 => 1100.0,
+            _ => 2250.0,
+        }),
         // Must analyze scrolled down to the Timeshift snapshots.
         (10, "snaps") => {
             ui.set_store_group(2);

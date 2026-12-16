@@ -5,6 +5,7 @@
 # STATE=expanded opens every disk's partitions (disk-health), or the swap/zram card (speed).
 # Space (page 10; `leftovers` and `storage` are aliases of it) shows the disks and the clean-up tabs.
 # STATE=group1|group2|group3 shows the Almost safe, Must analyze or Look only tab of Space (none = Safe).
+# STATE=docker scrolls Must analyze to the Docker card; dockeropen expands its first project, dockerreview opens the review of it.
 # STATE=dumps scrolls the Safe tab of Space to the crash dumps card; dumpconfirm opens its confirm dialog.
 # STATE=bulk0|bulk1 opens the bulk clean-up dialog of the Safe or Almost safe tab; bulk2 the review of one Must analyze list.
 # STATE=bottom scrolls the Disk health (7) or System (13) page to its end.

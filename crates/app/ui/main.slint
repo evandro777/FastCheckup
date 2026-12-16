@@ -4,8 +4,8 @@ import { AboutCard, PrefRow } from "about.slint";
 import { CloseButton, FilterBar, Icon, MenuButton, NeutralBadge, SearchBox } from "controls.slint";
 
 // The data shapes are in types.slint; they are exported again so the Rust side finds them here.
-import { Row, HistoryRow, Svc, AppRow, Kern, Snap, Mnt, BulkRow, Left, Dock, Phase, PerfApp, Disk, Finding, SysRow, SysGroup, LanHost, SecTool, Link, Grub } from "types.slint";
-export { Row, HistoryRow, Svc, AppRow, Kern, Snap, Mnt, BulkRow, Left, Dock, Phase, PerfApp, Disk, Finding, SysRow, SysGroup, LanHost, SecTool, Link, Grub }
+import { Row, HistoryRow, Svc, AppRow, Kern, Snap, Mnt, BulkRow, Left, Dock, DockerGroup, Phase, PerfApp, Disk, Finding, SysRow, SysGroup, LanHost, SecTool, Link, Grub } from "types.slint";
+export { Row, HistoryRow, Svc, AppRow, Kern, Snap, Mnt, BulkRow, Left, Dock, DockerGroup, Phase, PerfApp, Disk, Finding, SysRow, SysGroup, LanHost, SecTool, Link, Grub }
 
 // Strings Rust needs but must not build itself. `kind`: 0 ZFS, 1 Touchegg, 2 ModemManager.
 export global Tr {
@@ -230,6 +230,19 @@ export global Tr {
     }
     public pure function also-removed(list: string) -> string {
         return @tr("Main" => "It will also remove: {}", list);
+    }
+    public pure function docker-count(containers: int, images: int, volumes: int, volumes-mb: float) -> string {
+        return (containers > 0 ? @tr("Main" => "Containers {}", containers) : "")
+            + (containers > 0 && images > 0 ? " · " : "")
+            + (images > 0 ? @tr("Main" => "Images {}", images) : "")
+            + ((containers > 0 || images > 0) && volumes > 0 ? " · " : "")
+            + (volumes > 0 ? @tr("Main" => "Volumes {} ({})", volumes, Theme.size(volumes-mb)) : "");
+    }
+    // The review lists containers, images and volumes in one list, so each row says which it is.
+    public pure function docker-row(action: int, name: string) -> string {
+        return action == 27 ? @tr("Main" => "Container {}", name)
+            : action == 28 ? @tr("Main" => "Image {}", name)
+            : @tr("Main" => "Volume, may hold data: {}", name);
     }
     public pure function runtimes(list: string) -> string {
         return @tr("Main" => "Nothing installed needs these: {}", list);
@@ -783,6 +796,8 @@ component StoreItem inherits VerticalLayout {
     in property <bool> can-open;
     // `item.last` is a deletion date (old Trash entries) instead of the last change.
     in property <bool> deleted;
+    // `item.last` is Docker's own text (status, age), shown as it is.
+    in property <bool> plain;
     in property <bool> calm;
     callback act();
     callback open();
@@ -799,7 +814,8 @@ component StoreItem inherits VerticalLayout {
                 horizontal-stretch: 1;
                 Text { text: root.item.id; color: Palette.foreground; font-weight: Family.section-weight; overflow: elide; }
                 if root.item.last != "" : Text {
-                    text: root.deleted ? @tr("Main" => "Deleted: {}", root.item.last) : @tr("Main" => "Last change: {}", root.item.last);
+                    overflow: elide;
+                    text: root.plain ? root.item.last : root.deleted ? @tr("Main" => "Deleted: {}", root.item.last) : @tr("Main" => "Last change: {}", root.item.last);
                     color: Family.muted;
                     font-size: Family.body;
                 }
@@ -844,6 +860,7 @@ component StoreList inherits VerticalLayout {
     in property <string> label;
     in property <bool> can-open;
     in property <bool> deleted;
+    in property <bool> plain;
     in property <bool> calm;
     callback act(Left);
     callback open(Left);
@@ -854,7 +871,7 @@ component StoreList inherits VerticalLayout {
     for it[i] in root.items : VerticalLayout {
         if i < 3 || root.all : VerticalLayout {
             padding-bottom: 6px;
-            StoreItem { item: it; label: root.label; can-open: root.can-open; deleted: root.deleted; calm: root.calm; act => { root.act(it); } open => { root.open(it); } }
+            StoreItem { item: it; label: root.label; can-open: root.can-open; deleted: root.deleted; plain: root.plain; calm: root.calm; act => { root.act(it); } open => { root.open(it); } }
         }
     }
     if root.items.length > 3 : Rectangle {
@@ -915,6 +932,79 @@ component Bar inherits Rectangle {
     border-radius: 4px;
     background: Palette.foreground.with-alpha(0.12);
     Rectangle { x: 0px; width: parent.width * Math.clamp(root.frac, 0, 1); height: parent.height; border-radius: 4px; background: root.tone; }
+}
+
+// One Compose project of Docker: what is unused in it, how much of it, and a review of all of it. The three lists open
+// below (volumes last, with their warning) when the link is clicked.
+component DockerGroupRow inherits VerticalLayout {
+    in property <DockerGroup> g;
+    in property <bool> busy;
+    callback review();
+    callback act(int, Left);
+    in-out property <bool> open;
+    spacing: 0px;
+
+    VerticalLayout {
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 2px;
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    Text {
+                        text: root.g.name == "" ? @tr("Main" => "Not part of a project") : root.g.name;
+                        color: Palette.foreground;
+                        font-weight: Family.section-weight;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    if root.g.running != "" : VerticalLayout { alignment: center; Chip { text: @tr("Main" => "In use now"); tone: Family.success; } }
+                }
+                Text { text: Tr.docker-count(root.g.containers.length, root.g.images.length, root.g.volumes.length, root.g.volumes-mb); color: Family.muted; font-size: Family.body; wrap: word-wrap; }
+                if root.g.running != "" : Text { text: @tr("Main" => "Running: {}. Running containers and the images they use are not listed.", root.g.running); color: Family.muted; font-size: Family.body; wrap: word-wrap; }
+            }
+            Text { text: Theme.size(root.g.size-mb); width: 80px; color: Palette.foreground; font-weight: Family.section-weight; horizontal-alignment: right; vertical-alignment: center; }
+            VerticalLayout {
+                alignment: center;
+                Button { text: @tr("Main" => "Review and clean up..."); enabled: !root.busy; clicked => { root.review(); } }
+            }
+        }
+        Bar { frac: root.g.frac; tone: Family.warning; }
+        Rectangle {
+            height: 22px;
+            Text {
+                x: 0px;
+                text: root.open ? @tr("Main" => "Hide items") : @tr("Main" => "Show items");
+                color: Family.info;
+                font-size: Family.body;
+                horizontal-alignment: left;
+                vertical-alignment: center;
+            }
+            TouchArea { mouse-cursor: pointer; clicked => { root.open = !root.open; } }
+        }
+        if root.open : VerticalLayout {
+            spacing: 4px;
+            if root.g.containers.length != 0 : Text { text: @tr("Main" => "Stopped containers"); color: Palette.foreground; font-weight: Family.section-weight; }
+            StoreList { items: root.g.containers; label: @tr("Main" => "Remove"); plain: true; act(v) => { root.act(27, v); } }
+            if root.g.images.length != 0 : Text { text: @tr("Main" => "Images no container uses"); color: Palette.foreground; font-weight: Family.section-weight; }
+            StoreList { items: root.g.images; label: @tr("Main" => "Remove"); plain: true; act(v) => { root.act(28, v); } }
+            if root.g.volumes.length != 0 : Text { text: @tr("Main" => "Volumes no container uses"); color: Palette.foreground; font-weight: Family.section-weight; }
+            if root.g.volumes.length != 0 : Text {
+                text: @tr("Main" => "Risky: a volume can hold a database or other data that exists nowhere else, even when no container uses it now. Check before you remove one.");
+                wrap: word-wrap;
+                color: Family.warning;
+                font-size: Family.body;
+            }
+            StoreList { items: root.g.volumes; label: @tr("Main" => "Remove"); plain: true; act(v) => { root.act(29, v); } }
+        }
+    }
+    Rectangle { height: 1px; background: Family.hairline; }
 }
 
 // A titled group with an optional one-line help text and a figure on the right. `collapsible` sections start closed
@@ -1023,6 +1113,23 @@ component InfoLine inherits HorizontalLayout {
 }
 
 // The "nothing to do here" line: a green check and the sentence.
+// The dimmed backdrop of a confirm dialog. It takes the keyboard when it opens, so Esc cancels, also with the focus on a
+// checkbox or button of the dialog (the key bubbles up to here).
+component Scrim inherits FocusScope {
+    callback dismiss();
+    init => { self.focus(); }
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            root.dismiss();
+            return accept;
+        }
+        return reject;
+    }
+    Rectangle { background: Family.scrim; }
+    TouchArea { }
+    @children
+}
+
 component Empty inherits HorizontalLayout {
     in property <string> text;
     spacing: 8px;
@@ -1330,7 +1437,16 @@ export component Main inherits Window {
     in property <float> res-mb;
     // Sums for the Must analyze card headers (set in `set_totals`; Docker's is what a prune frees).
     in property <float> docker-mb;
+    in property <[DockerGroup]> docker-groups;
+    callback docker-review(int);
+    // Snapshots only: the first project starts open.
+    in property <bool> docker-expanded;
+    // `2026-12-10 11:34`, and the date the build cache was last used; "" when unknown.
+    in property <string> docker-since;
+    in property <string> docker-cache;
     in property <float> kernels-mb;
+    in property <[Left]> kernel-leftovers;
+    in property <float> kernel-leftovers-mb;
     in property <float> leftovers-mb;
     in property <float> home-data-mb;
     // Set by Rust once the plan of an action is ready, then the dialog opens. `app-action`: 0 uninstall,
@@ -1395,6 +1511,7 @@ export component Main inherits Window {
     callback bulk-list(int, string, [Left]);
     in property <string> bulk-title;
     callback bulk-toggle(int);
+    callback bulk-all(bool);
     callback bulk-apply();
     in-out property <bool> bulk-confirming;
     in-out property <int> bulk-tier;
@@ -1431,6 +1548,7 @@ export component Main inherits Window {
             : action == 3 ? @tr("Main" => "Packages nothing needs ({} packages)", id)
             : action == 10 ? @tr("Main" => "System journal, keeping the newest 100 MB")
             : action == 11 ? @tr("Main" => "Docker build cache")
+            : action == 30 ? @tr("Main" => "Leftovers of kernel {}", id)
             : @tr("Main" => "Downloaded package files");
     }
     callback dup-find();
@@ -1487,7 +1605,7 @@ export component Main inherits Window {
     // Docker build cache); the Leftovers part (Flatpak runtimes, autoremove) is added live as it rescans.
     in property <float> safe-scan-mb;
     in property <float> almost-free-mb;
-    property <float> safe-free-mb: root.safe-scan-mb + root.rt-mb + root.auto-mb;
+    property <float> safe-free-mb: root.safe-scan-mb + root.rt-mb + root.auto-mb + root.kernel-leftovers-mb;
     in property <int> fullest-pct;
     // Area status for the sidebar dots and the Overview cards (see `Theme.level-color`). Problems show as soon as any
     // part reports one; "fine" needs every part scanned. Space reads the disks only, not Leftovers. The 30 s and 60 s
@@ -1539,6 +1657,9 @@ export component Main inherits Window {
     property <int> status-filter: 1;
     property <int> rec-filter: 1;
     init => { content-keys.focus(); }
+    // A closed dialog takes the focus with it; give the page its keys back.
+    property <bool> dialog-open: root.confirming || root.svc-confirming || root.app-confirming || root.bulk-confirming || root.boot-confirming;
+    changed dialog-open => { if !root.dialog-open { content-keys.focus(); } }
     // Last letter typed outside a search box and a counter that ticks per letter (see SearchBox).
     property <string> typed;
     property <int> typed-seq;
@@ -2398,7 +2519,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Safe to remove");
                             tier: 0;
-                            sub: @tr("Main" => "Caches, downloaded package files, old logs, Docker's build cache, unused Flatpak runtimes and packages nothing needs: the system or the app makes them again when needed, or nothing uses them any more. The review lists every package before anything runs.");
+                            sub: @tr("Main" => "Caches, downloaded package files, old logs, Docker's build cache, unused Flatpak runtimes, leftovers of removed kernels and packages nothing needs: the system or the app makes them again when needed, or nothing uses them any more. The review lists every package before anything runs.");
                             action: @tr("Main" => "Review and clean up..."); action-primary: true;
                             action-enabled: !root.store-busy && !root.app-busy;
                             action-clicked => { root.bulk-plan(0); }
@@ -2443,7 +2564,7 @@ export component Main inherits Window {
                             sub: root.apt-mb > 1 ? @tr("Main" => "Copies of installed packages that APT keeps. Safe to remove; APT downloads them again if needed.") : "";
                             empty: root.apt-mb <= 1 ? @tr("Main" => "APT keeps {} MB of downloaded packages. Nothing to clean.", root.apt-mb) : "";
                             if root.apt-mb > 1 : HorizontalLayout {
-                                alignment: start;
+                                alignment: end;
                                 DangerButton { calm: true; text: @tr("Main" => "Clean"); enabled: !root.app-busy; clicked => { root.app-precheck(16, 0, "apt-cache", 0); } }
                             }
                         }
@@ -2455,7 +2576,7 @@ export component Main inherits Window {
                             sub: root.journal-mb > 105 ? @tr("Main" => "The logs take {} MB. Older entries can be deleted, keeping the newest 100 MB.", root.journal-mb) : "";
                             empty: root.journal-mb <= 105 ? @tr("Main" => "The logs take {} MB. Nothing to shrink.", root.journal-mb) : "";
                             if root.journal-mb > 105 : HorizontalLayout {
-                                alignment: start;
+                                alignment: end;
                                 DangerButton { calm: true; text: @tr("Main" => "Delete old logs"); enabled: !root.app-busy; clicked => { root.app-precheck(10, 0, "journal", 0); } }
                             }
                         }
@@ -2467,7 +2588,7 @@ export component Main inherits Window {
                             sub: root.rotated-log-count > 0 ? @tr("Main" => "{} old copies of the logs in /var/log (the ones named .1, .2.gz and so on). The logs being written now are kept.", root.rotated-log-count) : "";
                             empty: root.rotated-log-count == 0 ? @tr("Main" => "No old system logs.") : "";
                             if root.rotated-log-count > 0 : HorizontalLayout {
-                                alignment: start;
+                                alignment: end;
                                 DangerButton { calm: true; text: @tr("Main" => "Delete old system logs"); enabled: !root.app-busy; clicked => { root.app-precheck(24, 0, "rotated-logs", 0); } }
                             }
                         }
@@ -2479,7 +2600,7 @@ export component Main inherits Window {
                             sub: root.coredump-count > 0 ? @tr("Main" => "Memory copies of crashed programs: {} in total, most from {}. They only help to debug a crash; the crash stays in the system log.", root.coredump-count, root.coredump-app) : "";
                             empty: root.coredump-count == 0 ? @tr("Main" => "No crash dumps.") : "";
                             if root.coredump-count > 0 : HorizontalLayout {
-                                alignment: start;
+                                alignment: end;
                                 DangerButton { calm: true; text: @tr("Main" => "Delete crash dumps"); enabled: !root.app-busy; clicked => { root.app-precheck(22, 0, "coredumps", 0); } }
                             }
                         }
@@ -2489,7 +2610,7 @@ export component Main inherits Window {
                             tier: 0;
                             sub: @tr("Main" => "Docker rebuilds it on the next image build. Containers and images are in Must analyze.");
                             HorizontalLayout {
-                                alignment: start;
+                                alignment: end;
                                 DangerButton { calm: true; text: @tr("Main" => "Prune build cache"); enabled: !root.app-busy; clicked => { root.app-precheck(11, 0, "docker-builder", 0); } }
                             }
                         }
@@ -2507,7 +2628,7 @@ export component Main inherits Window {
                             empty: root.rt-list == "" ? @tr("Main" => "Nothing to remove. Every Flatpak runtime is used by an installed app.") : "";
                             if root.rt-list != "" : Text { text: root.rt-list; wrap: word-wrap; color: Family.muted; font-size: Family.body; }
                             if root.rt-list != "" : HorizontalLayout {
-                                alignment: start;
+                                alignment: end;
                                 DangerButton { calm: true; text: @tr("Main" => "Remove ({} MB)", root.rt-mb); enabled: !root.app-busy; clicked => { root.app-precheck(2, 1, "flatpak-unused", 0); } }
                             }
                         }
@@ -2520,9 +2641,21 @@ export component Main inherits Window {
                             empty: root.auto-list == "" ? @tr("Main" => "Nothing to remove.") : "";
                             if root.auto-list != "" : Text { text: root.auto-list; wrap: word-wrap; color: Family.muted; font-size: Family.body; }
                             if root.auto-list != "" : HorizontalLayout {
-                                alignment: start;
+                                alignment: end;
                                 DangerButton { calm: true; text: @tr("Main" => "Remove ({} MB)", root.auto-mb); enabled: !root.app-busy; clicked => { root.app-precheck(3, 0, "apt-autoremove", 0); } }
                             }
+                        }
+
+                        Section {
+                            title: @tr("Main" => "Leftovers of removed kernels");
+                            tier: 0;
+                            sub: root.kernel-leftovers.length == 0 ? "" : @tr("Main" => "Headers and tools of kernels that are not installed any more. Nothing boots with them.");
+                            total: root.kernel-leftovers.length == 0 ? "" : @tr("Main" => "{} MB", root.kernel-leftovers-mb);
+                            empty: root.kernel-leftovers.length == 0 ? @tr("Main" => "Nothing to remove.") : "";
+                            action: root.kernel-leftovers.length > 1 ? @tr("Main" => "Review and clean up...") : "";
+                            action-enabled: !root.app-busy;
+                            action-clicked => { root.bulk-list(30, @tr("Main" => "Leftovers of removed kernels"), root.kernel-leftovers); }
+                            StoreList { items: root.kernel-leftovers; label: @tr("Main" => "Remove"); plain: true; calm: true; act(v) => { root.app-precheck(30, 0, v.id, v.size-mb); } }
                         }
                         }
 
@@ -2651,7 +2784,7 @@ export component Main inherits Window {
                             sub: root.trash-count == 0 ? "" : @tr("Main" => "{} items, {} MB. Check them in your file manager first: emptying cannot be undone.", root.trash-count, root.trash-mb);
                             empty: root.trash-count == 0 ? @tr("Main" => "The Trash is empty.") : "";
                             if root.trash-count != 0 && root.allow-empty-trash : HorizontalLayout {
-                                alignment: start;
+                                alignment: end;
                                 DangerButton { text: @tr("Main" => "Empty the Trash"); enabled: !root.app-busy; clicked => { root.app-precheck(8, 0, "trash", root.trash-mb); } }
                             }
                             if root.trash-count != 0 && !root.allow-empty-trash : Text {
@@ -2692,11 +2825,20 @@ export component Main inherits Window {
                             tier: 2;
                             total: root.docker-mb == 0 ? "" : @tr("Main" => "{} MB", root.docker-mb);
                             if root.docker.length == 0 : Text { text: @tr("Main" => "Docker was not found, or you are not allowed to use it."); wrap: word-wrap; color: Family.muted; }
-                            for d in root.docker : Text { text: @tr("Main" => "{}: {} in use, {} can be reclaimed", d.kind, d.size, d.reclaim); wrap: word-wrap; color: Palette.foreground; font-size: Family.body; }
-                            if root.docker.length != 0 : HorizontalLayout {
-                                alignment: start;
-                                spacing: 8px;
-                                DangerButton { text: @tr("Main" => "Prune stopped containers and untagged images"); enabled: !root.app-busy; clicked => { root.app-precheck(12, 0, "docker-system", 0); } }
+                            if root.docker-since != "" : Text { text: @tr("Main" => "Docker has been running since {}.", root.docker-since); wrap: word-wrap; color: Palette.foreground; font-size: Family.body; }
+                            if root.docker.length != 0 : Text {
+                                text: root.docker-cache == "" ? @tr("Main" => "The total is what Docker says it can reclaim. Below, what is unused is grouped by project; the size on each line is what its review ticks by default.") : @tr("Main" => "The total is what Docker says it can reclaim. The build cache was last used on {}; its clean-up is in the Safe tab. Below, what is unused is grouped by project; the size on each line is what its review ticks by default.", root.docker-cache);
+                                wrap: word-wrap;
+                                color: Family.muted;
+                                font-size: Family.body;
+                            }
+                            if root.docker.length != 0 && root.docker-groups.length == 0 : Empty { text: @tr("Main" => "Nothing unused found."); }
+                            for g[i] in root.docker-groups : DockerGroupRow {
+                                g: g;
+                open: root.docker-expanded && i == 0;
+                                busy: root.store-busy || root.app-busy;
+                                review => { root.docker-review(i); }
+                                act(action, v) => { root.app-precheck(action, 0, v.path, v.size-mb); }
                             }
                         }
 
@@ -2708,7 +2850,7 @@ export component Main inherits Window {
                             empty: root.res-list == "" ? @tr("Main" => "Nothing to remove.") : "";
                             if root.res-list != "" : Text { text: root.res-list; wrap: word-wrap; color: Family.muted; font-size: Family.body; }
                             if root.res-list != "" : HorizontalLayout {
-                                alignment: start;
+                                alignment: end;
                                 DangerButton {
                                     text: root.res-mb < 1 ? @tr("Main" => "Remove ({} KB)", Math.round(root.res-mb * 1000)) : @tr("Main" => "Remove ({} MB)", Math.round(root.res-mb * 10) / 10);
                                     enabled: !root.app-busy;
@@ -3188,9 +3330,8 @@ export component Main inherits Window {
     }
 
     // Confirm dialog: shows exactly what will be written before anything changes.
-    if root.confirming : Rectangle {
-        background: Family.scrim;
-        TouchArea { }
+    if root.confirming : Scrim {
+        dismiss => { root.confirming = false; }
         Rectangle {
             width: min(root.width - 32px, 520px);
             height: dialog.preferred-height;
@@ -3239,9 +3380,8 @@ export component Main inherits Window {
     }
 
     // Confirm dialog for a service: shows the exact command that will run as root.
-    if root.svc-confirming : Rectangle {
-        background: Family.scrim;
-        TouchArea { }
+    if root.svc-confirming : Scrim {
+        dismiss => { root.svc-confirming = false; }
         Rectangle {
             width: min(root.width - 32px, 520px);
             height: svc-dialog.preferred-height;
@@ -3292,9 +3432,8 @@ export component Main inherits Window {
     }
 
     // Confirm dialog for an app: the exact command and the size that will be freed.
-    if root.app-confirming : Rectangle {
-        background: Family.scrim;
-        TouchArea { }
+    if root.app-confirming : Scrim {
+        dismiss => { root.app-confirming = false; }
         Rectangle {
             width: min(root.width - 32px, 520px);
             height: app-dialog.preferred-height;
@@ -3311,6 +3450,7 @@ export component Main inherits Window {
                         : root.app-action == 2 ? @tr("Main" => "Remove unused Flatpak runtimes")
                         : root.app-action == 3 ? @tr("Main" => "Remove packages nothing needs")
                         : root.app-action == 5 ? @tr("Main" => "Remove kernel {}", root.app-id)
+                        : root.app-action == 30 ? @tr("Main" => "Remove the leftovers of kernel {}", root.app-id)
                         : root.app-action == 19 ? @tr("Main" => "Delete Timeshift snapshot {}", root.app-id)
                         : root.app-action == 6 || root.app-action == 7 || root.app-action == 13 || root.app-action == 14 || root.app-action == 15 || root.app-action == 20 ? @tr("Main" => "Move to the Trash: {}", root.app-id)
                         : root.app-action == 8 ? @tr("Main" => "Empty the Trash")
@@ -3323,7 +3463,9 @@ export component Main inherits Window {
                         : root.app-action == 24 ? @tr("Main" => "Delete the old system logs")
                         : root.app-action == 10 ? @tr("Main" => "Shrink the system journal")
                         : root.app-action == 11 ? @tr("Main" => "Prune the Docker build cache")
-                        : root.app-action == 12 ? @tr("Main" => "Prune Docker stopped containers and untagged images")
+                        : root.app-action == 27 ? @tr("Main" => "Remove the Docker container {}", root.app-id)
+                        : root.app-action == 28 ? @tr("Main" => "Remove the Docker image {}", root.app-id)
+                        : root.app-action == 29 ? @tr("Main" => "Remove the Docker volume {}", root.app-id)
                         : root.app-action == 16 ? @tr("Main" => "Delete downloaded package files")
                         : root.app-action == 17 ? @tr("Main" => "Move the duplicate to the Trash")
                         : @tr("Main" => "Delete the settings of removed packages");
@@ -3332,14 +3474,22 @@ export component Main inherits Window {
                     wrap: word-wrap;
                     color: Palette.foreground;
                 }
-                TextInput { read-only: true; selection-background-color: Palette.selection-background; selection-foreground-color: Palette.selection-foreground; text: root.app-cmd; wrap: word-wrap; font-size: Family.body; color: Palette.foreground; }
+                // A purge can name a hundred packages: the two lists scroll, so the buttons stay in the window.
+                ScrollView {
+                    height: Math.min(root.height * 0.3, app-cmd-box.preferred-height);
+                    app-cmd-box := VerticalLayout { TextInput { read-only: true; selection-background-color: Palette.selection-background; selection-foreground-color: Palette.selection-foreground; text: root.app-cmd; wrap: word-wrap; font-size: Family.body; color: Palette.foreground; } }
+                }
                 if root.app-action != 12 && root.app-action != 14 && root.app-action != 19 : Text { text: root.app-freed < 1 ? @tr("Main" => "Frees about {} KB.", Math.round(root.app-freed * 1000)) : @tr("Main" => "Frees about {} MB.", Math.round(root.app-freed * 10) / 10); wrap: word-wrap; color: Palette.foreground; font-weight: Family.section-weight; }
-                if (root.app-action == 0 && root.app-source == 0) || (root.app-action >= 3 && root.app-action < 6) || root.app-action == 10 || root.app-action == 19 || root.app-action == 22 : Text { text: @tr("Main" => "Needs your administrator password."); wrap: word-wrap; color: Family.muted; }
-                if root.app-note != "" : Text { text: root.app-note; wrap: word-wrap; color: Family.warning; }
+                if (root.app-action == 0 && root.app-source == 0) || (root.app-action >= 3 && root.app-action < 6) || root.app-action == 10 || root.app-action == 19 || root.app-action == 22 || root.app-action == 30 : Text { text: @tr("Main" => "Needs your administrator password."); wrap: word-wrap; color: Family.muted; }
+                if root.app-note != "" : ScrollView {
+                    height: Math.min(root.height * 0.2, app-note-box.preferred-height);
+                    app-note-box := VerticalLayout { Text { text: root.app-note; wrap: word-wrap; color: Family.warning; } }
+                }
                 Text {
                     text: root.app-action == 0 && root.app-source != 2 ? @tr("Main" => "Your settings in your home folder are kept. Install it again to undo.")
                         : root.app-action == 2 ? @tr("Main" => "Runtimes are downloaded again when an app needs them.")
                         : root.app-action == 3 ? @tr("Main" => "Install a package again to undo. Packages you install by hand are never listed here.")
+                        : root.app-action == 30 ? @tr("Main" => "Install the packages again to undo.")
                         : root.app-action == 5 ? @tr("Main" => "Install the kernel package again to undo. The boot menu is updated by apt.")
                         : root.app-action == 4 ? @tr("Main" => "These files in /etc cannot be restored. The packages are already gone.")
                         : root.app-action == 8 ? @tr("Main" => "This cannot be undone.")
@@ -3353,7 +3503,9 @@ export component Main inherits Window {
                         : root.app-action == 10 ? @tr("Main" => "Deleted log entries cannot be restored.")
                         : root.app-action == 19 ? @tr("Main" => "This cannot be undone. The snapshot is removed by Timeshift itself; newer snapshots are not touched.")
                         : root.app-action == 11 ? @tr("Main" => "Docker rebuilds the cache on the next image build. This cannot be undone.")
-                        : root.app-action == 12 ? @tr("Main" => "Volumes and images that have a tag are kept. Stopped containers are deleted, which cannot be undone.")
+                        : root.app-action == 27 ? @tr("Main" => "This cannot be undone. Docker refuses it if the container is running. Its image and volumes are kept.")
+                        : root.app-action == 28 ? @tr("Main" => "This cannot be undone. Docker refuses it if a container uses the image; pull or build it again to get it back.")
+                        : root.app-action == 29 ? @tr("Main" => "This cannot be undone, and a volume can hold a database or other data that exists nowhere else. Docker refuses it if a container uses the volume.")
                         : root.app-action == 15 ? @tr("Main" => "Only a guess that the app is gone. If you still use it, you lose its settings and logins until you restore the folder from the Trash.")
                         : root.app-action == 20 ? @tr("Main" => "The game is not installed. Its Wine prefix may hold saves that are not in Steam Cloud: restore the folders from the Trash if you need them.")
                         : @tr("Main" => "Undo: restore it from the Trash.");
@@ -3379,9 +3531,8 @@ export component Main inherits Window {
 
     // Bulk clean-up of a tier: every item with a tick, the total, and the exact command lines on request. Nothing runs
     // before "Clean up". Lists are capped by the window height (from `root`, not the parent, so no binding loop).
-    if root.bulk-confirming : Rectangle {
-        background: Family.scrim;
-        TouchArea { }
+    if root.bulk-confirming : Scrim {
+        dismiss => { root.bulk-confirming = false; root.bulk-cmds-open = false; }
         Rectangle {
             width: min(root.width - 32px, 600px);
             height: bulk-dialog.preferred-height;
@@ -3405,7 +3556,9 @@ export component Main inherits Window {
                     }
                 }
                 Text {
-                    text: root.bulk-tier == 2
+                    text: root.bulk.length > 0 && root.bulk[0].action >= 27 && root.bulk[0].action <= 29
+                        ? @tr("Main" => "The 3 newest images of each service and all volumes start unticked. Untick anything else you want to keep.")
+                        : root.bulk-tier == 2 || root.bulk-title != ""
                         ? @tr("Main" => "Each item is checked again before it goes. Untick what you want to keep.")
                         : root.bulk-tier == 0
                         ? @tr("Main" => "Caches, package files and logs are deleted for good; they come back when needed. Untick what you want to keep.")
@@ -3415,6 +3568,18 @@ export component Main inherits Window {
                     font-size: Family.body;
                 }
                 if root.bulk.length == 0 : Empty { text: @tr("Main" => "Nothing to clean up here."); }
+                if root.bulk.length > 1 : Rectangle {
+                    height: 22px;
+                    Text {
+                        x: 0px;
+                        text: root.bulk-count == root.bulk.length ? @tr("Main" => "Select none") : @tr("Main" => "Select all");
+                        color: Family.info;
+                        font-size: Family.body;
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
+                    }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.bulk-all(root.bulk-count != root.bulk.length); } }
+                }
                 ScrollView {
                     height: Math.min(root.height * 0.2, root.bulk.length * 32px);
                     VerticalLayout {
@@ -3436,7 +3601,7 @@ export component Main inherits Window {
                     height: Math.min(root.height * 0.12, detail-box.preferred-height);
                     detail-box := VerticalLayout { TextInput { read-only: true; selection-background-color: Palette.selection-background; selection-foreground-color: Palette.selection-foreground; text: root.bulk-detail; wrap: word-wrap; font-size: Family.body; color: Palette.foreground; } }
                 }
-                if root.bulk-root : Text { text: @tr("Main" => "Needs your administrator password once."); wrap: word-wrap; color: Family.muted; }
+                if root.bulk-root : Text { text: @tr("Main" => "Needs your administrator password."); wrap: word-wrap; color: Family.muted; }
                 if root.bulk-flatpak : Text { text: @tr("Main" => "Flatpak may ask for the password on its own."); wrap: word-wrap; color: Family.muted; }
                 HorizontalLayout {
                     alignment: start;
@@ -3465,9 +3630,8 @@ export component Main inherits Window {
     }
 
     // Confirm dialog for the boot menu: the exact change, as a diff, and the commands that make it.
-    if root.boot-confirming : Rectangle {
-        background: Family.scrim;
-        TouchArea { }
+    if root.boot-confirming : Scrim {
+        dismiss => { root.boot-confirming = false; }
         Rectangle {
             width: min(root.width - 32px, 560px);
             height: boot-dialog.preferred-height;

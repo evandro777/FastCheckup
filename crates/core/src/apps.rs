@@ -89,6 +89,8 @@ pub struct Kernel {
     /// Every installed package of it (image, modules, headers...).
     pub packages: Vec<String>,
     pub size: u64,
+    /// It has a kernel image, so it can boot. Without one it is what a removed kernel left behind (headers, tools).
+    pub image: bool,
 }
 
 #[derive(Default)]
@@ -777,15 +779,18 @@ fn version_key(v: &str) -> Vec<u64> {
     v.split(['.', '-']).map(|n| n.parse().unwrap_or(0)).collect()
 }
 
-/// Installed kernels, newest first, with `keep` set on the ones that must stay. From `dpkg-query -W -f='${db:Status-Abbrev} ${Package} ${Installed-Size}\n'`.
+/// Installed kernels, newest first, with `keep` set on the ones that must stay. From `dpkg-query -W -f='${db:Status-Abbrev} ${Package} ${Installed-Size} ${Depends}\n'`.
 fn parse_kernels(text: &str, running: &str) -> Vec<Kernel> {
     let mut all: BTreeMap<String, Kernel> = BTreeMap::new();
+    // What general packages (`linux-tools-generic`) depend on: those versions are still wanted.
+    let mut needed: Vec<&str> = Vec::new();
     for l in text.lines() {
         let mut c = l.split_whitespace();
         let (Some("ii"), Some(pkg), Some(kib)) = (c.next(), c.next(), c.next()) else {
             continue;
         };
         let Some(rest) = kernel_release(pkg).filter(|_| valid_pkg(pkg)) else {
+            needed.extend(c.map(|d| d.trim_end_matches(',')));
             continue;
         };
         let version = kernel_version(rest).to_string();
@@ -795,7 +800,9 @@ fn parse_kernels(text: &str, running: &str) -> Vec<Kernel> {
             version,
             packages: vec![],
             size: 0,
+            image: false,
         });
+        k.image |= pkg.contains("image");
         k.packages.push(pkg.to_string());
         k.size += kib.parse::<u64>().unwrap_or(0) * 1024;
     }
@@ -803,7 +810,12 @@ fn parse_kernels(text: &str, running: &str) -> Vec<Kernel> {
     versions.sort_by_key(|v| std::cmp::Reverse(version_key(v)));
     let running = kernel_version(running);
     let mut keep: Vec<&str> = vec![running];
-    for v in &versions {
+    // Only a version that can boot is a fallback: headers alone must not take its place.
+    let bootable: Vec<&String> = versions
+        .iter()
+        .filter(|v| all.get(*v).is_some_and(|k| k.image))
+        .collect();
+    for &v in &bootable {
         if keep.len() >= 2 {
             break;
         }
@@ -812,9 +824,21 @@ fn parse_kernels(text: &str, running: &str) -> Vec<Kernel> {
         }
     }
     // The newest is kept even when the running one is older than the first two.
-    if let Some(newest) = versions.first().filter(|v| !keep.contains(&v.as_str())) {
+    if let Some(newest) = bootable.first().filter(|v| !keep.contains(&v.as_str())) {
         keep.push(newest);
     }
+    // Headers or tools newer than the running kernel may belong to one that is on its way in.
+    keep.extend(
+        versions
+            .iter()
+            .filter(|v| !bootable.contains(v) && version_key(v) > version_key(running))
+            .map(String::as_str),
+    );
+    keep.extend(
+        all.values()
+            .filter(|k| !k.image && k.packages.iter().any(|p| needed.contains(&p.as_str())))
+            .map(|k| k.version.as_str()),
+    );
     let keep: Vec<String> = keep.into_iter().map(String::from).collect();
     versions
         .into_iter()
@@ -836,7 +860,11 @@ pub fn installed_kernels() -> Vec<Kernel> {
     parse_kernels(
         &run(
             "dpkg-query",
-            &["-W", "-f=${db:Status-Abbrev} ${Package} ${Installed-Size}\n", "linux-*"],
+            &[
+                "-W",
+                "-f=${db:Status-Abbrev} ${Package} ${Installed-Size} ${Depends}\n",
+                "linux-*",
+            ],
         ),
         running.trim(),
     )
@@ -865,6 +893,49 @@ pub fn remove_kernel(version: &str) -> io::Result<()> {
         ]
         .concat(),
     )
+}
+
+/// Leftovers the page offers on their own: not kept, and not already in the autoremove list (which would count and
+/// remove them twice).
+pub fn is_kernel_leftover(k: &Kernel, autoremove: &[String]) -> bool {
+    !k.image && !k.keep && !k.packages.iter().any(|p| autoremove.contains(p))
+}
+
+/// The packages the leftovers of `versions` are made of, and what removing them all would do. Refused when apt would
+/// take anything else with them, so one password can cover the whole list.
+pub fn leftover_plan(versions: &[String]) -> io::Result<(Vec<String>, DebPlan)> {
+    let kernels = installed_kernels();
+    let mut packages = Vec::new();
+    for v in versions {
+        let k = kernels
+            .iter()
+            .find(|k| &k.version == v && !k.keep && !k.image)
+            .ok_or_else(|| io::Error::other("the leftovers changed, scan again"))?;
+        packages.extend(k.packages.iter().cloned());
+    }
+    let mut args = vec!["-s", "remove"];
+    args.extend(packages.iter().map(String::as_str));
+    let removes = parse_removals(&run("apt-get", &args));
+    let extra: Vec<&str> = removes
+        .iter()
+        .filter(|r| !packages.contains(r))
+        .map(String::as_str)
+        .collect();
+    if removes.is_empty() || !extra.is_empty() {
+        return Err(io::Error::other(format!(
+            "apt would not remove only these: {}",
+            extra.join(", ")
+        )));
+    }
+    let freed = installed_size(&removes);
+    Ok((packages, DebPlan { removes, freed }))
+}
+
+pub fn remove_kernel_leftovers(versions: &[String]) -> io::Result<()> {
+    let (packages, _) = leftover_plan(versions)?;
+    let mut args = vec!["remove", "-y"];
+    args.extend(packages.iter().map(String::as_str));
+    pkexec_run(APT_GET, &args)
 }
 
 /// Runs as root. The list is re-read first: it may have changed since the scan.
@@ -1211,6 +1282,26 @@ mod tests {
         assert_eq!(
             (flags("7.0.0-38"), flags("7.0.14-070014"), flags("7.0.0-28")),
             (Some((true, true)), Some((false, true)), Some((false, false)))
+        );
+    }
+
+    #[test]
+    fn headers_alone_are_leftovers_not_a_fallback_kernel() {
+        let text = "ii  linux-image-6.17.0-42-generic 1\nii  linux-image-7.0.0-44-generic 1\n\
+                    ii  linux-hwe-7.0-headers-7.0.0-45 1\nii  linux-hwe-7.0-headers-7.0.0-38 1\n\
+                    ii  linux-tools-6.8.0-155 1\n\
+                    ii  linux-tools-generic 1 linux-tools-6.8.0-155 (= 6.8.0-155.155)\n";
+        let got = parse_kernels(text, "7.0.0-44-generic");
+        let flags: Vec<_> = got.iter().map(|k| (k.version.as_str(), k.image, k.keep)).collect();
+        assert_eq!(
+            flags,
+            [
+                ("7.0.0-45", false, true),
+                ("7.0.0-44", true, true),
+                ("7.0.0-38", false, false),
+                ("6.17.0-42", true, true),
+                ("6.8.0-155", false, true),
+            ]
         );
     }
 

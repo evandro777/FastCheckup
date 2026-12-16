@@ -109,6 +109,22 @@ export struct Left {
     used: string,
 }
 
+// Everything unused of one Compose project; `name` "" holds what belongs to none. `size-mb` is containers plus images
+// (what the review removes by default), `frac` that size over the biggest group's.
+export struct DockerGroup {
+    name: string,
+    // Names of its running containers, joined with ", "; "" when none is.
+    running: string,
+    containers: [Left],
+    images: [Left],
+    volumes: [Left],
+    // Paths of the newest builds: a review starts with them unticked.
+    kept: [string],
+    size-mb: float,
+    volumes-mb: float,
+    frac: float,
+}
+
 // One row of `docker system df`; the texts are Docker's own.
 export struct Dock {
     kind: string,

@@ -38,7 +38,7 @@ fn autoremove_unchanged() -> std::io::Result<()> {
 /// The tier of a bulk action: 0 safe, 1 almost safe (old), 2 needs a look.
 pub(crate) fn tier(action: i32) -> i32 {
     match action {
-        2 | 3 | 9 | 10 | 11 | 16 | 21 | 22 | 23 | 24 | 26 => 0,
+        2 | 3 | 9 | 10 | 11 | 16 | 21 | 22 | 23 | 24 | 26 | 30 => 0,
         6 | 7 | 13 | 18 | 25 => 1,
         _ => 2,
     }
@@ -77,6 +77,7 @@ pub(crate) fn run_action(action: i32, source: i32, id: &str) -> std::io::Result<
             let live = apps::residual_configs();
             removal_unchanged(&live).and_then(|()| apps::purge_residual(&live))
         }
+        (30, _) => apps::remove_kernel_leftovers(&[id.to_string()]),
         (5, _) => apps::kernel_plan(id)
             .and_then(|(_, p)| removal_unchanged(&p.removes))
             .and_then(|()| apps::remove_kernel(id)),
@@ -91,7 +92,10 @@ pub(crate) fn run_action(action: i32, source: i32, id: &str) -> std::io::Result<
         (10, _) => storage::vacuum_journal(),
         (22, _) => storage::clear_coredumps(),
         (24, _) => storage::clear_rotated_logs(),
-        (11 | 12, _) => storage::docker_prune(action == 12),
+        (11, _) => storage::docker_prune_cache(),
+        (27, _) => storage::docker_remove("container", id),
+        (28, _) => storage::docker_remove("image", id),
+        (29, _) => storage::docker_remove("volume", id),
         (13, _) => storage::trash_old_version(&d.home, id),
         (16, _) => storage::apt_clean(),
         (17, _) => id
@@ -122,6 +126,8 @@ pub(crate) fn bulk_rows(tier_: i32) -> Vec<BulkRow> {
         .collect();
     // What the two removals of packages and runtimes will take, so the dialog can name them.
     let (mut runtimes, mut packages, mut package_count) = (String::new(), String::new(), 0);
+    // Package names of each kernel leftover, by version: the row's `cmd` (see `show_bulk`).
+    let mut leftovers: Vec<(String, String)> = Vec::new();
     if tier_ == 0 {
         if let Ok((list, freed)) = apps::unused_flatpak()
             && !list.is_empty()
@@ -135,6 +141,18 @@ pub(crate) fn bulk_rows(tier_: i32) -> Vec<BulkRow> {
             (packages, package_count) = (plan.items.join(", "), plan.items.len());
             found.push((3, "apt-autoremove".into(), plan.freed));
         }
+        let gone: Vec<apps::Kernel> = apps::installed_kernels()
+            .into_iter()
+            .filter(|k| apps::is_kernel_leftover(k, &plan.items))
+            .collect();
+        let versions: Vec<String> = gone.iter().map(|k| k.version.clone()).collect();
+        // Not offered when apt would take more than these with them.
+        if !versions.is_empty() && apps::leftover_plan(&versions).is_ok() {
+            for k in gone {
+                leftovers.push((k.version.clone(), k.packages.join(" ")));
+                found.push((30, k.version, k.size));
+            }
+        }
     }
     found
         .into_iter()
@@ -143,6 +161,10 @@ pub(crate) fn bulk_rows(tier_: i32) -> Vec<BulkRow> {
                 // The root steps share one line, added by `show_bulk`.
                 a if is_root_step(a) => String::new(),
                 2 => "flatpak uninstall --unused -y".into(),
+                30 => leftovers
+                    .iter()
+                    .find(|l| l.0 == id)
+                    .map_or(String::new(), |l| l.1.clone()),
                 _ => app_plan(action, 0, &id, mb(size)).map(|p| p.0).unwrap_or_default(),
             };
             BulkRow {
@@ -185,7 +207,17 @@ pub(crate) fn short_name(action: i32, id: &str) -> String {
 pub(crate) fn show_bulk(ui: &Main) {
     let on: Vec<BulkRow> = ui.get_bulk().iter().filter(|r| r.on).collect();
     let root: Vec<i32> = on.iter().map(|r| r.action).filter(|a| is_root_step(*a)).collect();
-    let mut lines: Vec<String> = on.iter().map(|r| r.cmd.to_string()).filter(|c| !c.is_empty()).collect();
+    // Kernel leftovers go in one apt run; their `cmd` is just the package names.
+    let (leftovers, others): (Vec<&BulkRow>, Vec<&BulkRow>) = on.iter().partition(|r| r.action == 30);
+    let mut lines: Vec<String> = others
+        .iter()
+        .map(|r| r.cmd.to_string())
+        .filter(|c| !c.is_empty())
+        .collect();
+    if !leftovers.is_empty() {
+        let packages: Vec<&str> = leftovers.iter().map(|r| r.cmd.as_str()).collect();
+        lines.push(format!("pkexec apt-get remove -y {}", packages.join(" ")));
+    }
     if !root.is_empty() {
         lines.push(storage::root_command(&root));
     }
@@ -203,7 +235,7 @@ pub(crate) fn show_bulk(ui: &Main) {
     ui.set_bulk_detail(detail.join("\n").into());
     ui.set_bulk_mb(on.iter().map(|r| r.size_mb).sum());
     ui.set_bulk_count(on.len() as i32);
-    ui.set_bulk_root(!root.is_empty());
+    ui.set_bulk_root(!root.is_empty() || !leftovers.is_empty());
     ui.set_bulk_flatpak(on.iter().any(|r| r.action == 2));
 }
 
@@ -212,7 +244,7 @@ pub(crate) fn show_bulk(ui: &Main) {
 pub(crate) fn run_bulk(rows: &[BulkRow]) -> String {
     let done = |id: &str| history::append(&Record::now(Kind::Removed, id, id));
     let mut errors = Vec::new();
-    for r in rows.iter().filter(|r| !is_root_step(r.action)) {
+    for r in rows.iter().filter(|r| !is_root_step(r.action) && r.action != 30) {
         match run_action(r.action, 0, &r.id) {
             Ok(()) => done(&r.id),
             Err(e) => errors.push(format!("{}: {e}", r.id)),
@@ -238,6 +270,18 @@ pub(crate) fn run_bulk(rows: &[BulkRow]) -> String {
             }
         }
     }
+    // After autoremove: removing headers first could orphan more packages and change the list it was shown with.
+    let leftovers: Vec<String> = rows
+        .iter()
+        .filter(|r| r.action == 30)
+        .map(|r| r.id.to_string())
+        .collect();
+    if !leftovers.is_empty() {
+        match apps::remove_kernel_leftovers(&leftovers) {
+            Ok(()) => leftovers.iter().for_each(|v| done(v)),
+            Err(e) => errors.push(format!("kernel leftovers: {e}")),
+        }
+    }
     errors.join("\n")
 }
 
@@ -251,7 +295,11 @@ mod tests {
         assert_eq!(short_name(13, "/home/u/.steam/tools/GE-Proton8-1/"), "GE-Proton8-1");
         assert_eq!(short_name(9, "mozilla"), "mozilla");
         // 8 (empty the whole Trash), 12 (Docker prune) and the per-item pages are never offered in bulk.
-        assert!([2, 3, 9, 10, 11, 16, 21, 22, 23, 24, 26].iter().all(|a| tier(*a) == 0));
+        assert!(
+            [2, 3, 9, 10, 11, 16, 21, 22, 23, 24, 26, 30]
+                .iter()
+                .all(|a| tier(*a) == 0)
+        );
         assert!([6, 7, 13, 18, 25].iter().all(|a| tier(*a) == 1));
         assert!([0, 1, 4, 5, 8, 12, 14, 15, 17, 19].iter().all(|a| tier(*a) == 2));
     }

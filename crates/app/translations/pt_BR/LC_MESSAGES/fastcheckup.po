@@ -996,6 +996,138 @@ msgid "Docker"
 msgstr "Docker"
 
 msgctxt "Main"
+msgid "The total is what Docker says it can reclaim. Below, what is unused is grouped by project; the size on each line is what its review ticks by default."
+msgstr "O total é o que o Docker diz poder liberar. Abaixo, o que não está em uso é agrupado por projeto; o tamanho de cada linha é o que a revisão dele marca por padrão."
+
+msgctxt "Main"
+msgid "The total is what Docker says it can reclaim. The build cache was last used on {}; its clean-up is in the Safe tab. Below, what is unused is grouped by project; the size on each line is what its review ticks by default."
+msgstr "O total é o que o Docker diz poder liberar. O cache de build foi usado pela última vez em {}; a limpeza dele está na aba Seguro. Abaixo, o que não está em uso é agrupado por projeto; o tamanho de cada linha é o que a revisão dele marca por padrão."
+
+msgctxt "Main"
+msgid "Nothing unused found."
+msgstr "Nada sem uso encontrado."
+
+msgctxt "Main"
+msgid "Containers {}"
+msgstr "Contêineres {}"
+
+msgctxt "Main"
+msgid "Images {}"
+msgstr "Imagens {}"
+
+msgctxt "Main"
+msgid "Volumes {} ({})"
+msgstr "Volumes {} ({})"
+
+msgctxt "Main"
+msgid "Select all"
+msgstr "Selecionar tudo"
+
+msgctxt "Main"
+msgid "Select none"
+msgstr "Limpar seleção"
+
+msgctxt "Main"
+msgid "The 3 newest images of each service and all volumes start unticked. Untick anything else you want to keep."
+msgstr "As 3 imagens mais novas de cada serviço e todos os volumes começam desmarcados. Desmarque o que mais quiser manter."
+
+msgctxt "Main"
+msgid "Leftovers of removed kernels"
+msgstr "Sobras de kernels removidos"
+
+msgctxt "Main"
+msgid "Headers and tools of kernels that are not installed any more. Nothing boots with them."
+msgstr "Cabeçalhos e ferramentas de kernels que não estão mais instalados. Nada inicia com eles."
+
+msgctxt "Main"
+msgid "Remove the leftovers of kernel {}"
+msgstr "Remover as sobras do kernel {}"
+
+msgctxt "Main"
+msgid "Install the packages again to undo."
+msgstr "Instale os pacotes de novo para desfazer."
+
+msgctxt "Main"
+msgid "Leftovers of kernel {}"
+msgstr "Sobras do kernel {}"
+
+msgctxt "Main"
+msgid "Container {}"
+msgstr "Contêiner {}"
+
+msgctxt "Main"
+msgid "Image {}"
+msgstr "Imagem {}"
+
+msgctxt "Main"
+msgid "Volume, may hold data: {}"
+msgstr "Volume, pode guardar dados: {}"
+
+msgctxt "Main"
+msgid "Not part of a project"
+msgstr "Fora de qualquer projeto"
+
+msgctxt "Main"
+msgid "In use now"
+msgstr "Em uso agora"
+
+msgctxt "Main"
+msgid "Running: {}. Running containers and the images they use are not listed."
+msgstr "Em execução: {}. Os contêineres em execução e as imagens que eles usam não são listados."
+
+msgctxt "Main"
+msgid "Show items"
+msgstr "Mostrar itens"
+
+msgctxt "Main"
+msgid "Hide items"
+msgstr "Ocultar itens"
+
+msgctxt "Main"
+msgid "Stopped containers"
+msgstr "Contêineres parados"
+
+msgctxt "Main"
+msgid "Images no container uses"
+msgstr "Imagens que nenhum contêiner usa"
+
+msgctxt "Main"
+msgid "Volumes no container uses"
+msgstr "Volumes que nenhum contêiner usa"
+
+msgctxt "Main"
+msgid "Risky: a volume can hold a database or other data that exists nowhere else, even when no container uses it now. Check before you remove one."
+msgstr "Arriscado: um volume pode guardar um banco de dados ou outros dados que não existem em outro lugar, mesmo quando nenhum contêiner o usa agora. Confira antes de remover um."
+
+msgctxt "Main"
+msgid "Docker has been running since {}."
+msgstr "O Docker está em execução desde {}."
+
+msgctxt "Main"
+msgid "Remove the Docker container {}"
+msgstr "Remover o contêiner Docker {}"
+
+msgctxt "Main"
+msgid "Remove the Docker image {}"
+msgstr "Remover a imagem Docker {}"
+
+msgctxt "Main"
+msgid "Remove the Docker volume {}"
+msgstr "Remover o volume Docker {}"
+
+msgctxt "Main"
+msgid "This cannot be undone. Docker refuses it if the container is running. Its image and volumes are kept."
+msgstr "Isto não pode ser desfeito. O Docker recusa se o contêiner estiver em execução. A imagem e os volumes dele são mantidos."
+
+msgctxt "Main"
+msgid "This cannot be undone. Docker refuses it if a container uses the image; pull or build it again to get it back."
+msgstr "Isto não pode ser desfeito. O Docker recusa se um contêiner usar a imagem; baixe ou construa de novo para recuperá-la."
+
+msgctxt "Main"
+msgid "This cannot be undone, and a volume can hold a database or other data that exists nowhere else. Docker refuses it if a container uses the volume."
+msgstr "Isto não pode ser desfeito, e um volume pode guardar um banco de dados ou outros dados que não existem em outro lugar. O Docker recusa se um contêiner usar o volume."
+
+msgctxt "Main"
 msgid "Docker rebuilds the cache on the next image build. This cannot be undone."
 msgstr "O Docker recria o cache na próxima construção de imagem. Isso não pode ser desfeito."
 
@@ -1032,16 +1164,8 @@ msgid "Old installers in Downloads"
 msgstr "Instaladores antigos em Downloads"
 
 msgctxt "Main"
-msgid "Prune Docker stopped containers and untagged images"
-msgstr "Limpar contêineres parados e imagens sem tag do Docker"
-
-msgctxt "Main"
 msgid "Prune build cache"
 msgstr "Limpar cache de construção"
-
-msgctxt "Main"
-msgid "Prune stopped containers and untagged images"
-msgstr "Limpar contêineres parados e imagens sem tag"
 
 msgctxt "Main"
 msgid "Prune the Docker build cache"
@@ -1088,20 +1212,12 @@ msgid "Trash"
 msgstr "Lixeira"
 
 msgctxt "Main"
-msgid "Volumes and images that have a tag are kept. Stopped containers are deleted, which cannot be undone."
-msgstr "Volumes e imagens com tag são mantidos. Contêineres parados são apagados, e isso não pode ser desfeito."
-
-msgctxt "Main"
 msgid "What takes space, sorted by how safe it is to remove. Safe and Almost safe can be cleaned together after you review the list and the commands; the rest is one item at a time. Your documents are never listed."
 msgstr "O que ocupa espaço, separado por quão seguro é remover. Seguro e Quase seguro podem ser limpos juntos depois que você revisa a lista e os comandos; o resto é um item por vez. Seus documentos nunca são listados."
 
 msgctxt "Main"
 msgid "{} items, {} MB. Check them in your file manager first: emptying cannot be undone."
 msgstr "{} itens, {} MB. Confira antes no gerenciador de arquivos: esvaziar não pode ser desfeito."
-
-msgctxt "Main"
-msgid "{}: {} in use, {} can be reclaimed"
-msgstr "{}: {} em uso, {} podem ser liberados"
 
 msgctxt "Main"
 msgid "Open folder"
@@ -2664,10 +2780,6 @@ msgid "Frees about {} MB ({} items)."
 msgstr "Libera cerca de {} MB ({} itens)."
 
 msgctxt "Main"
-msgid "Needs your administrator password once."
-msgstr "Pede a senha de administrador uma vez."
-
-msgctxt "Main"
 msgid "Flatpak may ask for the password on its own."
 msgstr "O Flatpak pode pedir a senha por conta própria."
 
@@ -2688,8 +2800,8 @@ msgid "What takes space and what software left behind, sorted by how safe it is 
 msgstr "O que ocupa espaço e o que os programas deixaram para trás, separado por quão seguro é remover. Seguro e Quase seguro podem ser limpos juntos depois que você revisa a lista e os comandos; o resto é um item por vez. Seus documentos nunca são listados."
 
 msgctxt "Main"
-msgid "Caches, downloaded package files, old logs, Docker's build cache, unused Flatpak runtimes and packages nothing needs: the system or the app makes them again when needed, or nothing uses them any more. The review lists every package before anything runs."
-msgstr "Caches, pacotes baixados, logs antigos, o cache de construção do Docker, runtimes Flatpak sem uso e pacotes que nada usa: o sistema ou o app os recria quando precisa, ou nada mais os usa. A revisão lista cada pacote antes de qualquer coisa rodar."
+msgid "Caches, downloaded package files, old logs, Docker's build cache, unused Flatpak runtimes, leftovers of removed kernels and packages nothing needs: the system or the app makes them again when needed, or nothing uses them any more. The review lists every package before anything runs."
+msgstr "Caches, pacotes baixados, logs antigos, o cache de construção do Docker, runtimes Flatpak sem uso, sobras de kernels removidos e pacotes que nada usa: o sistema ou o app os recria quando precisa, ou nada mais os usa. A revisão lista cada pacote antes de qualquer coisa rodar."
 
 msgctxt "Main"
 msgid "Read the list first: a package you use directly can be in it if it was only ever installed as a dependency."

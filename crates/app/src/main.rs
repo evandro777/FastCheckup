@@ -250,17 +250,11 @@ fn wire_startup(ui: &Main, dirs: &Rc<Dirs>) {
 fn wire_open(ui: &Main) {
     ui.on_contains(|hay, needle| hay.to_lowercase().contains(&needle.trim().to_lowercase()));
     ui.on_edit(|path| open_in_editor(path.to_string()));
-    ui.on_open_path(|path| {
-        if let Some(dir) = storage::open_target(&path) {
-            open_in_editor(dir.to_string_lossy().into_owned());
-        }
-    });
+    ui.on_open_path(|path| reveal(&path));
     ui.on_open_autostart(|file| {
         let path = autostart::Dirs::from_env().user.join(file.as_str());
-        if !file.contains('/')
-            && let Some(dir) = storage::open_target(&path.to_string_lossy())
-        {
-            open_in_editor(dir.to_string_lossy().into_owned());
+        if !file.contains('/') {
+            reveal(&path.to_string_lossy());
         }
     });
     ui.on_open_folder(|kind, name| {
@@ -493,9 +487,19 @@ fn wire_storage(ui: &Main, excluded: Vec<String>, months: u32) {
             .iter()
             .filter(|l| l.keep == 0)
             .map(|l| {
-                // A Steam leftover is acted on by its prefix folder; the others by the name shown.
-                let id = if action == 20 { l.path.clone() } else { l.id.clone() };
-                let cmd = app_plan(action, 1, &id, l.size_mb).map(|p| p.0).unwrap_or_default();
+                // A Steam leftover is acted on by its prefix folder and a Docker item by what `docker` takes (an
+                // untagged image shows `<none> (id)`); the others by the name shown.
+                let id = if matches!(action, 20 | 27 | 28) {
+                    l.path.clone()
+                } else {
+                    l.id.clone()
+                };
+                // Kernel leftovers already carry their packages; planning each one would block the UI on apt.
+                let cmd = if action == 30 {
+                    l.last.to_string()
+                } else {
+                    app_plan(action, 1, &id, l.size_mb).map(|p| p.0).unwrap_or_default()
+                };
                 BulkRow {
                     action,
                     size_mb: l.size_mb,
@@ -508,6 +512,45 @@ fn wire_storage(ui: &Main, excluded: Vec<String>, months: u32) {
             })
             .collect();
         ui.set_bulk_title(title);
+        // The one per-list review on the Safe tab; the others are Must analyze lists.
+        ui.set_bulk_tier(if action == 30 { 0 } else { 2 });
+        ui.set_bulk(ModelRc::new(VecModel::from(rows)));
+        show_bulk(&ui);
+        ui.set_bulk_confirming(true);
+    });
+    // One Docker project in the bulk dialog: containers first (an image cannot go while one uses it), then images,
+    // then volumes, which start unticked because they can hold data.
+    let (weak, docker_excluded) = (ui.as_weak(), excluded.clone());
+    ui.on_docker_review(move |i| {
+        let ui = weak.unwrap();
+        if scan_is_stale() {
+            return refresh_storage(&ui, docker_excluded.clone());
+        }
+        let Some(g) = ui.get_docker_groups().row_data(i as usize) else {
+            return;
+        };
+        let tr = ui.global::<Tr>();
+        let mut rows = Vec::new();
+        for (action, list) in [(27, g.containers), (28, g.images), (29, g.volumes)] {
+            for l in list.iter() {
+                let cmd = app_plan(action, 1, &l.path, l.size_mb).map(|p| p.0).unwrap_or_default();
+                rows.push(BulkRow {
+                    action,
+                    size_mb: l.size_mb,
+                    // Volumes hold data and the newest builds are the way back, so neither starts ticked.
+                    on: action != 29 && !(action == 28 && g.kept.iter().any(|p| p == l.path)),
+                    cmd: cmd.into(),
+                    detail: "".into(),
+                    name: tr.invoke_docker_row(action, l.id.clone()),
+                    id: l.path.clone(),
+                });
+            }
+        }
+        ui.set_bulk_title(if g.name.is_empty() {
+            "Docker".into()
+        } else {
+            format!("Docker: {}", g.name).into()
+        });
         ui.set_bulk_tier(2);
         ui.set_bulk(ModelRc::new(VecModel::from(rows)));
         show_bulk(&ui);
@@ -553,6 +596,20 @@ fn wire_storage(ui: &Main, excluded: Vec<String>, months: u32) {
         {
             r.on = !r.on;
             m.set_row_data(i as usize, r);
+        }
+        show_bulk(&ui);
+    });
+    // "Select all" ticks every row, volumes of a Docker review included; unticking it clears them all.
+    let weak = ui.as_weak();
+    ui.on_bulk_all(move |on| {
+        let ui = weak.unwrap();
+        if let Some(m) = ui.get_bulk().as_any().downcast_ref::<VecModel<BulkRow>>() {
+            for i in 0..m.row_count() {
+                if let Some(mut r) = m.row_data(i) {
+                    r.on = on;
+                    m.set_row_data(i, r);
+                }
+            }
         }
         show_bulk(&ui);
     });
@@ -773,6 +830,50 @@ fn mb(b: u64) -> f32 {
     (b as f64 / 1e5).round() as f32 / 10.0
 }
 
+/// One Docker item as a row; `last` is Docker's own text (status, age), shown as it is.
+fn docker_left(t: storage::DockerThing) -> Left {
+    Left {
+        size_mb: mb(t.size),
+        last: t.note.into(),
+        id: t.id.into(),
+        path: t.path.into(),
+        keep: 0,
+        used: "".into(),
+    }
+}
+
+/// The Docker groups for the page; `frac` is each group's size over the biggest one's, for its bar.
+fn docker_group_rows(groups: Vec<storage::DockerGroup>) -> ModelRc<DockerGroup> {
+    let biggest = groups.iter().map(|g| g.size()).max().unwrap_or(0).max(1);
+    let rows: Vec<DockerGroup> = groups
+        .into_iter()
+        .map(|g| {
+            let (size, volumes) = (g.size(), g.volumes.iter().map(|v| v.size).sum::<u64>());
+            let list = |v: Vec<storage::DockerThing>| {
+                ModelRc::new(VecModel::from(v.into_iter().map(docker_left).collect::<Vec<_>>()))
+            };
+            let kept: Vec<slint::SharedString> = g
+                .images
+                .iter()
+                .filter(|i| i.keep)
+                .map(|i| i.path.as_str().into())
+                .collect();
+            DockerGroup {
+                kept: ModelRc::new(VecModel::from(kept)),
+                name: g.project.into(),
+                running: g.running.join(", ").into(),
+                size_mb: mb(size),
+                volumes_mb: mb(volumes),
+                frac: (size as f64 / biggest as f64) as f32,
+                containers: list(g.containers),
+                images: list(g.images),
+                volumes: list(g.volumes),
+            }
+        })
+        .collect();
+    ModelRc::new(VecModel::from(rows))
+}
+
 fn date(t: Option<u64>) -> String {
     t.map(|t| history::utc(t)[..10].to_string()).unwrap_or_default()
 }
@@ -896,6 +997,9 @@ fn refresh_storage(ui: &Main, excluded: Vec<String>) {
             .collect();
         // Fullest first, so the disk that needs attention is on top and a short list can hide the rest.
         mounts.sort_by_key(|m| (std::cmp::Reverse(m.pct), m.path.to_lowercase()));
+        let detail = scan.docker_detail;
+        let (docker_since, docker_cache) = (scan.docker_since, detail.cache_last_used.clone());
+        let d_groups = storage::docker_groups(&detail);
         let mut docker_bytes = 0u64;
         let docker: Vec<Dock> = scan
             .docker
@@ -925,6 +1029,9 @@ fn refresh_storage(ui: &Main, excluded: Vec<String>) {
             ui.set_flatpak_caches(rows(scan.flatpak_caches));
             ui.set_docker(ModelRc::new(VecModel::from(docker)));
             ui.set_docker_mb(mb(docker_bytes));
+            ui.set_docker_groups(docker_group_rows(d_groups));
+            ui.set_docker_since(docker_since.into());
+            ui.set_docker_cache(docker_cache.into());
             ui.set_trash_count(scan.trash_count as i32);
             ui.set_trash_mb(mb(scan.trash_size));
             ui.set_journal_mb(mb(scan.journal));
@@ -1024,8 +1131,20 @@ fn refresh_apps(ui: &Main, months: u32) {
             })
             .collect();
         let (runtimes, autoremove, residual) = (scan.runtimes, scan.autoremove, scan.residual);
-        let kernels: Vec<Kern> = scan
-            .kernels
+        let (bootable, gone): (Vec<_>, Vec<_>) = scan.kernels.into_iter().partition(|k| k.image);
+        let leftovers_of_kernels: Vec<Left> = gone
+            .into_iter()
+            .filter(|k| apps::is_kernel_leftover(k, &autoremove.items))
+            .map(|k| Left {
+                size_mb: mb(k.size),
+                last: k.packages.join(" ").into(),
+                id: k.version.into(),
+                path: "".into(),
+                keep: 0,
+                used: "".into(),
+            })
+            .collect();
+        let kernels: Vec<Kern> = bootable
             .into_iter()
             .map(|k| Kern {
                 size_mb: mb(k.size),
@@ -1060,6 +1179,7 @@ fn refresh_apps(ui: &Main, months: u32) {
             // Config files are small, so keep three decimals for the KB label.
             ui.set_res_mb(residual.freed as f32 / 1e6);
             ui.set_kernels(ModelRc::new(VecModel::from(kernels)));
+            ui.set_kernel_leftovers(ModelRc::new(VecModel::from(leftovers_of_kernels)));
             ui.set_apps(ModelRc::new(VecModel::from(rows)));
             ui.set_leftovers(ModelRc::new(VecModel::from(left)));
             ui.set_stale_startup(ModelRc::new(VecModel::from(stale)));
@@ -1178,7 +1298,9 @@ fn app_plan(action: i32, source: i32, id: &str, size_mb: f32) -> std::io::Result
                 vec![],
             )
         }
-        (12, _) => ("docker system prune -f".into(), 0.0, vec![]),
+        (27, _) => (format!("docker rm {id}"), size, vec![]),
+        (28, _) => (format!("docker rmi {id}"), size, vec![]),
+        (29, _) => (format!("docker volume rm {id}"), size, vec![]),
         (16, _) => ("pkexec apt-get clean".into(), storage::apt_cache_bytes() as f64, vec![]),
         (22, _) => (storage::root_command(&[22]), storage::coredump_bytes() as f64, vec![]),
         (24, _) => (
@@ -1192,6 +1314,14 @@ fn app_plan(action: i32, source: i32, id: &str, size_mb: f32) -> std::io::Result
             size,
             vec![],
         ),
+        (30, _) => {
+            let (packages, plan) = apps::leftover_plan(&[id.to_string()])?;
+            (
+                format!("pkexec apt-get remove -y {}", packages.join(" ")),
+                plan.freed as f64,
+                vec![],
+            )
+        }
         (5, _) => {
             let (kernel, plan) = apps::kernel_plan(id)?;
             removal_shown(&plan.removes);
@@ -1212,7 +1342,8 @@ fn app_plan(action: i32, source: i32, id: &str, size_mb: f32) -> std::io::Result
             (
                 "pkexec apt-get purge -y ".to_string() + &plan.items.join(" "),
                 plan.freed as f64,
-                plan.items,
+                // The command already names every package; a second "also removes" list would repeat it.
+                vec![],
             )
         }
     })
@@ -1738,6 +1869,7 @@ pub fn set_totals(ui: &Main) {
     // Only the kernels that can go: the two kept ones are not what a clean-up frees.
     ui.set_kernels_mb(sum(&mut ui.get_kernels().iter().filter(|k| !k.keep).map(|k| k.size_mb)));
     ui.set_leftovers_mb(sum(&mut ui.get_leftovers().iter().map(|l| l.size_mb)));
+    ui.set_kernel_leftovers_mb(sum(&mut ui.get_kernel_leftovers().iter().map(|l| l.size_mb)));
     ui.set_home_data_mb(sum(&mut ui.get_home_data().iter().map(|l| l.size_mb)));
 }
 
@@ -1815,6 +1947,28 @@ fn refresh_boot(ui: &Main) {
 fn open_in_editor(path: String) {
     // On a thread so `status()` can reap the child without blocking the UI.
     std::thread::spawn(move || Command::new("xdg-open").arg(path).status());
+}
+
+/// Shows `path` in the file manager: a folder is opened, a file is selected in its folder. `xdg-open` cannot select,
+/// so that goes through the `FileManager1` D-Bus interface, with the plain folder as the fallback.
+fn reveal(path: &str) {
+    let Some(dir) = storage::open_target(path) else { return };
+    let dir_text = dir.to_string_lossy().into_owned();
+    if dir == std::path::Path::new(path) {
+        return open_in_editor(dir_text);
+    }
+    let uris = format!("['{}']", storage::file_uri(path));
+    std::thread::spawn(move || {
+        let shown = Command::new("gdbus")
+            .args(["call", "--session", "--dest", "org.freedesktop.FileManager1"])
+            .args(["--object-path", "/org/freedesktop/FileManager1"])
+            .args(["--method", "org.freedesktop.FileManager1.ShowItems", &uris, ""])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !shown {
+            open_in_editor(dir_text);
+        }
+    });
 }
 
 /// Finds a PNG for a `.desktop` `Icon=` value. PNGs are preferred because they decode cheaper than SVGs.
