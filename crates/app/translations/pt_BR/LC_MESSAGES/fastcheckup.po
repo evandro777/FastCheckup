@@ -108,10 +108,6 @@ msgid "Nothing has been changed yet."
 msgstr "Nada foi alterado ainda."
 
 msgctxt "Main"
-msgid "{} UTC"
-msgstr "{} UTC"
-
-msgctxt "Main"
 msgid "Disable at startup: {}"
 msgstr "Desativar na inicialização: {}"
 
@@ -130,10 +126,6 @@ msgstr "Executa como o seu usuário. Não pede senha."
 msgctxt "Main"
 msgid "Undo: press Enable on this row."
 msgstr "Desfazer: pressione Ativar nesta linha."
-
-msgctxt "Main"
-msgid "Undo: press Disable at startup on this row."
-msgstr "Desfazer: pressione Desativar na inicialização nesta linha."
 
 msgctxt "Main"
 msgid "Cancel"
@@ -448,10 +440,6 @@ msgid "+ {} s"
 msgstr "+ {} s"
 
 msgctxt "Main"
-msgid "See in Services"
-msgstr "Ver em Serviços"
-
-msgctxt "Main"
 msgid "Boot menu"
 msgstr "Menu de boot"
 
@@ -688,10 +676,6 @@ msgid "Move to the Trash: {}"
 msgstr "Mover para a Lixeira: {}"
 
 msgctxt "Main"
-msgid "Uninstall: {}"
-msgstr "Desinstalar: {}"
-
-msgctxt "Main"
 msgid "Startup entries of uninstalled apps"
 msgstr "Itens de inicialização de apps desinstalados"
 
@@ -714,14 +698,6 @@ msgstr "Arriscado: é só um palpite pelo nome da pasta, então algumas ainda pe
 msgctxt "Main"
 msgid "Only a guess that the app is gone. If you still use it, you lose its settings and logins until you restore the folder from the Trash."
 msgstr "É só um palpite de que o aplicativo foi removido. Se você ainda o usa, perde configurações e logins até restaurar a pasta da Lixeira."
-
-msgctxt "Main"
-msgid "Frees about {} KB."
-msgstr "Libera cerca de {} KB."
-
-msgctxt "Main"
-msgid "Frees about {} MB."
-msgstr "Libera cerca de {} MB."
 
 msgctxt "Main"
 msgid "Your settings in your home folder are kept. Install it again to undo."
@@ -750,14 +726,6 @@ msgstr "Pacotes que ninguém precisa (apt autoremove)"
 msgctxt "Main"
 msgid "Nothing to remove."
 msgstr "Nada para remover."
-
-msgctxt "Main"
-msgid "Remove ({} KB)"
-msgstr "Remover ({} KB)"
-
-msgctxt "Main"
-msgid "Remove ({} MB)"
-msgstr "Remover ({} MB)"
 
 msgctxt "Main"
 msgid "Settings of removed packages"
@@ -1192,12 +1160,12 @@ msgid "The biggest folders in ~/.cache. Apps fill them again, so the space comes
 msgstr "As maiores pastas em ~/.cache. Os aplicativos as enchem de novo, então o espaço volta com o tempo. Limpar é permanente."
 
 msgctxt "Main"
-msgid "The logs take {} MB. Nothing to shrink."
-msgstr "Os logs ocupam {} MB. Nada para reduzir."
+msgid "The logs take {}. Nothing to shrink."
+msgstr "Os logs ocupam {}. Nada para reduzir."
 
 msgctxt "Main"
-msgid "The logs take {} MB. Older entries can be deleted, keeping the newest 100 MB."
-msgstr "Os logs ocupam {} MB. As entradas mais antigas podem ser apagadas, mantendo os 100 MB mais recentes."
+msgid "The logs take {}. Older entries can be deleted, keeping the newest 100 MB."
+msgstr "Os logs ocupam {}. As entradas mais antigas podem ser apagadas, mantendo os 100 MB mais recentes."
 
 msgctxt "Main"
 msgid "This cannot be undone."
@@ -1212,12 +1180,8 @@ msgid "Trash"
 msgstr "Lixeira"
 
 msgctxt "Main"
-msgid "What takes space, sorted by how safe it is to remove. Safe and Almost safe can be cleaned together after you review the list and the commands; the rest is one item at a time. Your documents are never listed."
-msgstr "O que ocupa espaço, separado por quão seguro é remover. Seguro e Quase seguro podem ser limpos juntos depois que você revisa a lista e os comandos; o resto é um item por vez. Seus documentos nunca são listados."
-
-msgctxt "Main"
-msgid "{} items, {} MB. Check them in your file manager first: emptying cannot be undone."
-msgstr "{} itens, {} MB. Confira antes no gerenciador de arquivos: esvaziar não pode ser desfeito."
+msgid "{} items, {}. Check them in your file manager first: emptying cannot be undone."
+msgstr "{} itens, {}. Confira antes no gerenciador de arquivos: esvaziar não pode ser desfeito."
 
 msgctxt "Main"
 msgid "Open folder"
@@ -1592,10 +1556,6 @@ msgid "Show"
 msgstr "Mostrar"
 
 msgctxt "Main"
-msgid "in the Trash"
-msgstr "na Lixeira"
-
-msgctxt "Main"
 msgid "of system logs"
 msgstr "de logs do sistema"
 
@@ -1692,20 +1652,12 @@ msgid "{} worth a look"
 msgstr "{} para conferir"
 
 msgctxt "Main"
-msgid "Sort by"
-msgstr "Ordenar por"
-
-msgctxt "Main"
 msgid "Size"
 msgstr "Tamanho"
 
 msgctxt "Main"
 msgid "Name"
 msgstr "Nome"
-
-msgctxt "Main"
-msgid "Date"
-msgstr "Data"
 
 msgctxt "Main"
 msgid "Network"
@@ -1804,8 +1756,8 @@ msgid "Copies of installed packages that APT keeps. Safe to remove; APT download
 msgstr "Cópias de pacotes instalados que o APT guarda. Pode remover; o APT baixa de novo se precisar."
 
 msgctxt "Main"
-msgid "APT keeps {} MB of downloaded packages. Nothing to clean."
-msgstr "O APT guarda {} MB de pacotes baixados. Nada para limpar."
+msgid "APT keeps {} of downloaded packages. Nothing to clean."
+msgstr "O APT guarda {} de pacotes baixados. Nada para limpar."
 
 msgctxt "Main"
 msgid "Clean"
@@ -1849,7 +1801,7 @@ msgstr "Sem acesso ao sistema: só este sandbox é inspecionado, então os resul
 
 msgctxt "Main"
 msgid "Space and Safety are checked the first time you open them."
-msgstr "Espaço e Segurança são verificados na primeira vez que você os abre."
+msgstr "Espaço e Proteção são verificados na primeira vez que você os abre."
 
 msgctxt "Main"
 msgid "Disk errors"
@@ -1921,7 +1873,7 @@ msgstr "Espaço"
 
 msgctxt "Main"
 msgid "Safety"
-msgstr "Segurança"
+msgstr "Proteção"
 
 msgctxt "Main"
 msgid "Speed"
@@ -2600,10 +2552,6 @@ msgid "Must analyze"
 msgstr "Analisar"
 
 msgctxt "Main"
-msgid "Safe to remove"
-msgstr "Seguro para remover"
-
-msgctxt "Main"
 msgid "Caches, downloaded package files, old logs and Docker's build cache: the system or the app makes them again when needed. Unused Flatpak runtimes and packages nothing needs (see Leftovers) are included."
 msgstr "Caches, pacotes baixados, logs antigos e o cache de construção do Docker: o sistema ou o app os recria quando precisa. Runtimes Flatpak sem uso e pacotes que nada usa (veja Restos) estão incluídos."
 
@@ -2776,10 +2724,6 @@ msgid "Nothing to clean up here."
 msgstr "Nada para limpar aqui."
 
 msgctxt "Main"
-msgid "Frees about {} MB ({} items)."
-msgstr "Libera cerca de {} MB ({} itens)."
-
-msgctxt "Main"
 msgid "Flatpak may ask for the password on its own."
 msgstr "O Flatpak pode pedir a senha por conta própria."
 
@@ -2794,10 +2738,6 @@ msgstr "Ocultar comandos"
 msgctxt "Main"
 msgid "Almost safe means older than (days)"
 msgstr "Quase seguro significa mais antigo que (dias)"
-
-msgctxt "Main"
-msgid "What takes space and what software left behind, sorted by how safe it is to remove. Safe and Almost safe can be cleaned together after you review the list and the commands; the rest is one item at a time. Your documents are never listed."
-msgstr "O que ocupa espaço e o que os programas deixaram para trás, separado por quão seguro é remover. Seguro e Quase seguro podem ser limpos juntos depois que você revisa a lista e os comandos; o resto é um item por vez. Seus documentos nunca são listados."
 
 msgctxt "Main"
 msgid "Caches, downloaded package files, old logs, Docker's build cache, unused Flatpak runtimes, leftovers of removed kernels and packages nothing needs: the system or the app makes them again when needed, or nothing uses them any more. The review lists every package before anything runs."
@@ -2816,9 +2756,49 @@ msgid "Packages nothing needs ({} packages)"
 msgstr "Pacotes que nada usa ({} pacotes)"
 
 msgctxt "Main"
-msgid "safe to clean"
-msgstr "seguro para limpar"
+msgid "Program"
+msgstr "Programa"
 
 msgctxt "Main"
-msgid "almost safe to clean"
-msgstr "quase seguro para limpar"
+msgid "CPU"
+msgstr "CPU"
+
+msgctxt "Main"
+msgid "Clean up {}..."
+msgstr "Limpar {}..."
+
+msgctxt "Main"
+msgid "Uninstall {}?"
+msgstr "Desinstalar {}?"
+
+msgctxt "Main"
+msgid "Move {} to the Trash?"
+msgstr "Mover {} para a Lixeira?"
+
+msgctxt "Main"
+msgid "Frees about {}."
+msgstr "Libera cerca de {}."
+
+msgctxt "Main"
+msgid "Frees about {} ({} items)."
+msgstr "Libera cerca de {} ({} itens)."
+
+msgctxt "Main"
+msgid "Remove ({})"
+msgstr "Remover ({})"
+
+msgctxt "Main"
+msgid "Show all {}"
+msgstr "Mostrar todos ({})"
+
+msgctxt "Main"
+msgid "Last activity"
+msgstr "Última atividade"
+
+msgctxt "Main"
+msgid "Undo: use the switch on this row."
+msgstr "Desfazer: use a chave nesta linha."
+
+msgctxt "Main"
+msgid "{} items"
+msgstr "{} itens"

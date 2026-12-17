@@ -50,7 +50,27 @@ impl Record {
     }
 }
 
-/// shortcut: UTC, not local time (no date crate), when users ask for local time.
+/// Seconds to add to UTC for local time, from `date +%z` (no date crate); 0 (UTC) if it cannot be read.
+/// shortcut: one offset for every record, so entries from the other side of a DST change are an hour off.
+pub fn local_offset() -> i64 {
+    parse_offset(crate::apps::run("date", &["+%z"]).trim()).unwrap_or(0)
+}
+
+/// `+HHMM` or `-HHMM`.
+fn parse_offset(text: &str) -> Option<i64> {
+    let digits = text
+        .get(1..)
+        .filter(|d| d.len() == 4 && d.bytes().all(|b| b.is_ascii_digit()))?;
+    let n: i64 = digits.parse().ok()?;
+    let secs = (n / 100 * 60 + n % 100) * 60;
+    match &text[..1] {
+        "+" => Some(secs),
+        "-" => Some(-secs),
+        _ => None,
+    }
+}
+
+/// `YYYY-MM-DD HH:MM` of seconds since the epoch.
 pub fn utc(secs: u64) -> String {
     // Civil-from-days (H. Hinnant), valid for all dates the app will see.
     let (days, rem) = ((secs / 86400) as i64, secs % 86400);
@@ -111,6 +131,15 @@ fn read_from(path: &Path) -> Vec<Record> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utc_offsets_parse() {
+        assert_eq!(parse_offset("+0000"), Some(0));
+        assert_eq!(parse_offset("-0300"), Some(-10800));
+        assert_eq!(parse_offset("+0530"), Some(19800));
+        assert_eq!(parse_offset(""), None);
+        assert_eq!(parse_offset("0300"), None);
+    }
 
     #[test]
     fn utc_formats_known_dates() {

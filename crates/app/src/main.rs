@@ -249,6 +249,7 @@ fn wire_startup(ui: &Main, dirs: &Rc<Dirs>) {
 /// Helpers every page uses: text search and opening a folder or file.
 fn wire_open(ui: &Main) {
     ui.on_contains(|hay, needle| hay.to_lowercase().contains(&needle.trim().to_lowercase()));
+    ui.on_list_mb(|items| items.iter().filter(|l| l.keep == 0).map(|l| l.size_mb).sum());
     ui.on_edit(|path| open_in_editor(path.to_string()));
     ui.on_open_path(|path| reveal(&path));
     ui.on_open_autostart(|file| {
@@ -470,6 +471,7 @@ fn wire_storage(ui: &Main, excluded: Vec<String>, months: u32) {
                 ui.set_app_busy(false);
                 ui.set_bulk_title("".into());
                 ui.set_bulk_tier(tier);
+                ui.set_bulk_action(-1);
                 ui.set_bulk(ModelRc::new(VecModel::from(rows)));
                 show_bulk(&ui);
                 ui.set_bulk_confirming(true);
@@ -514,6 +516,7 @@ fn wire_storage(ui: &Main, excluded: Vec<String>, months: u32) {
         ui.set_bulk_title(title);
         // The one per-list review on the Safe tab; the others are Must analyze lists.
         ui.set_bulk_tier(if action == 30 { 0 } else { 2 });
+        ui.set_bulk_action(action);
         ui.set_bulk(ModelRc::new(VecModel::from(rows)));
         show_bulk(&ui);
         ui.set_bulk_confirming(true);
@@ -552,6 +555,8 @@ fn wire_storage(ui: &Main, excluded: Vec<String>, months: u32) {
             format!("Docker: {}", g.name).into()
         });
         ui.set_bulk_tier(2);
+        // Docker removals cannot be undone.
+        ui.set_bulk_action(28);
         ui.set_bulk(ModelRc::new(VecModel::from(rows)));
         show_bulk(&ui);
         ui.set_bulk_confirming(true);
@@ -658,6 +663,7 @@ fn wire_storage(ui: &Main, excluded: Vec<String>, months: u32) {
                 ui.set_dups(ModelRc::new(VecModel::from(rows)));
                 ui.set_dup_scanned(true);
                 ui.set_dup_busy(false);
+                set_totals(&ui);
             });
         });
     });
@@ -678,7 +684,10 @@ fn wire_apps(ui: &Main, excluded: Vec<String>, months: u32) {
     // The plan runs commands (apt-get -s, flatpak), so it stays off the UI thread; the dialog opens when it is done.
     let weak = ui.as_weak();
     ui.on_app_precheck(move |action, source, id, size_mb| {
-        weak.unwrap().set_app_busy(true);
+        let ui = weak.unwrap();
+        ui.set_app_busy(true);
+        let name = ui.get_apps().iter().find(|a| a.id == id && a.source == source);
+        ui.set_app_name(name.map_or_else(|| id.clone(), |a| a.name));
         let weak = weak.clone();
         std::thread::spawn(move || {
             let plan = app_plan(action, source, &id, size_mb);
@@ -761,10 +770,13 @@ fn refresh(ui: &Main, dirs: &Dirs) {
 }
 
 fn show_history(ui: &Main) {
+    let offset = history::local_offset();
     let log: Vec<HistoryRow> = history::read()
         .into_iter()
-        .map(|r| HistoryRow {
-            time: history::utc(r.time).into(),
+        .map(|r| (history::utc(r.time.saturating_add_signed(offset)), r))
+        .map(|(at, r)| HistoryRow {
+            day: at[..10].into(),
+            time: at[11..].into(),
             kind: match r.kind {
                 Kind::Disabled => 0,
                 Kind::Restored => 1,
@@ -779,7 +791,7 @@ fn show_history(ui: &Main) {
     let text: Vec<String> = log
         .iter()
         .map(|h| {
-            tr.invoke_history_line(h.time.clone(), h.kind, h.name.clone())
+            tr.invoke_history_line(h.day.clone(), h.time.clone(), h.kind, h.name.clone())
                 .to_string()
         })
         .collect();
@@ -962,6 +974,7 @@ fn refresh_storage(ui: &Main, excluded: Vec<String>) {
         // What each tab's bulk clean-up would free (Flatpak runtimes and autoremove are added live by the page).
         let tier_bytes = |t: i32| found.iter().filter(|c| tier(c.0) == t).map(|c| c.2).sum::<u64>();
         let (safe_mb, almost_mb) = (mb(tier_bytes(0)), mb(tier_bytes(1)));
+        let builder_mb = mb(found.iter().filter(|c| c.0 == 11).map(|c| c.2).sum());
         *CANDIDATES.lock().unwrap_or_else(|e| e.into_inner()) = found;
         let left = |(i, keep, used): (storage::Item, storage::Keep, String)| Left {
             size_mb: mb(i.size),
@@ -1029,6 +1042,7 @@ fn refresh_storage(ui: &Main, excluded: Vec<String>) {
             ui.set_flatpak_caches(rows(scan.flatpak_caches));
             ui.set_docker(ModelRc::new(VecModel::from(docker)));
             ui.set_docker_mb(mb(docker_bytes));
+            ui.set_docker_builder_mb(builder_mb);
             ui.set_docker_groups(docker_group_rows(d_groups));
             ui.set_docker_since(docker_since.into());
             ui.set_docker_cache(docker_cache.into());
@@ -1871,6 +1885,18 @@ pub fn set_totals(ui: &Main) {
     ui.set_leftovers_mb(sum(&mut ui.get_leftovers().iter().map(|l| l.size_mb)));
     ui.set_kernel_leftovers_mb(sum(&mut ui.get_kernel_leftovers().iter().map(|l| l.size_mb)));
     ui.set_home_data_mb(sum(&mut ui.get_home_data().iter().map(|l| l.size_mb)));
+    let count = ui.get_builds().row_count()
+        + ui.get_cargo().row_count()
+        + ui.get_steam_leftovers().row_count()
+        + ui.get_dups().row_count()
+        + ui.get_snaps().iter().filter(|s| !s.keep).count()
+        + ui.get_docker_groups().row_count()
+        + usize::from(!ui.get_res_list().is_empty())
+        + ui.get_kernels().iter().filter(|k| !k.keep).count()
+        + ui.get_leftovers().row_count()
+        + ui.get_home_data().row_count()
+        + ui.get_stale_startup().row_count();
+    ui.set_review_count(count as i32);
 }
 
 /// Reads the boot data off the UI thread: `systemd-analyze` and `efibootmgr` take a few hundred milliseconds.
@@ -1911,8 +1937,8 @@ fn refresh_boot(ui: &Main) {
                 slowest: slowest > 0.0 && l.took == slowest,
                 at: round2(l.at),
                 took: round2(l.took),
-                optional: l.optional,
                 mount: l.unit.ends_with(".mount"),
+                service: l.unit.ends_with(".service"),
                 unit: l.unit.into(),
             })
             .collect();

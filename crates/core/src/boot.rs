@@ -8,7 +8,6 @@ use std::{
 
 use crate::{
     apps::run,
-    autostart::{matches, rules},
     services::{parse_secs, pkexec_sh},
 };
 
@@ -46,8 +45,6 @@ pub struct Link {
     pub at: f32,
     /// How long it took to start; 0 for targets.
     pub took: f32,
-    /// A service the user can act on (not protected).
-    pub optional: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -121,7 +118,6 @@ pub fn breakdown() -> Breakdown {
 
 /// Lines like `└─smartmontools.service @2.042s +11.736s`; header text has no leading `@time` after a unit name.
 fn parse_chain(text: &str) -> Vec<Link> {
-    let essential = &rules().essential_services;
     text.lines()
         .filter_map(|l| {
             let l = l.trim_start_matches(|c: char| !c.is_alphanumeric());
@@ -131,12 +127,10 @@ fn parse_chain(text: &str) -> Vec<Link> {
             }
             let (at, took) = rest.split_once(" +").map_or((rest, ""), |(a, t)| (a, t));
             let secs = |s: &str| parse_secs(&s.split_whitespace().collect::<Vec<_>>());
-            let stem = unit.trim_end_matches(".service").to_lowercase();
             Some(Link {
                 unit: unit.into(),
                 at: secs(at)?,
                 took: secs(took).unwrap_or(0.0),
-                optional: unit.ends_with(".service") && !matches(essential, &stem),
             })
         })
         .collect()
@@ -412,12 +406,9 @@ mod tests {
         let chain = parse_chain(text);
         assert_eq!(chain.len(), 5);
         assert_eq!(chain[0].unit, "graphical.target");
-        assert_eq!(
-            (chain[2].unit.as_str(), chain[2].optional),
-            ("smartmontools.service", true)
-        );
+        assert_eq!(chain[2].unit, "smartmontools.service");
         assert!((chain[2].took - 11.736).abs() < 1e-3 && (chain[2].at - 2.042).abs() < 1e-3);
-        assert!(!chain[4].optional && (chain[4].took - 0.061).abs() < 1e-4);
+        assert!((chain[4].took - 0.061).abs() < 1e-4);
         assert_eq!(chain[1].took, 0.0);
     }
 

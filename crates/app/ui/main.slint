@@ -1,4 +1,4 @@
-import { Button, CheckBox, ComboBox, LineEdit, ScrollView, SpinBox, Switch, Palette } from "std-widgets.slint";
+import { Button as FluentButton, CheckBox, ComboBox, LineEdit, ScrollView as DialogScroll, SpinBox, Switch, Palette } from "std-widgets.slint";
 import { Family } from "family.slint";
 import { AboutCard, PrefRow } from "about.slint";
 import { CloseButton, FilterBar, Icon, MenuButton, NeutralBadge, SearchBox } from "controls.slint";
@@ -94,8 +94,12 @@ export global Tr {
         if (in-app && code == 1) { return n == 1 ? @tr("Main" => "1 connection to another computer, e.g. {}", extra) : @tr("Main" => "{} connections to other computers, e.g. {}", n, extra); }
         return finding-line(code, subject, extra, n);
     }
-    public pure function history-line(time: string, kind: int, name: string) -> string {
-        return @tr("Main" => "{} UTC", time) + "  " + (kind == 0 ? @tr("Main" => "Disabled") : kind == 1 ? @tr("Main" => "Restored") : kind == 2 ? @tr("Main" => "Changed") : kind == 3 ? @tr("Main" => "Removed") : @tr("Main" => "Delay changed")) + "  " + name;
+    public pure function history-kind(kind: int) -> string {
+        return kind == 0 ? @tr("Main" => "Disabled") : kind == 1 ? @tr("Main" => "Restored") : kind == 2 ? @tr("Main" => "Changed") : kind == 3 ? @tr("Main" => "Removed") : @tr("Main" => "Delay changed");
+    }
+    // The line "Copy all" puts in the clipboard.
+    public pure function history-line(day: string, time: string, kind: int, name: string) -> string {
+        return day + " " + time + "  " + history-kind(kind) + "  " + name;
     }
     public pure function part-line(state: int, label: string, size: string, mount: string) -> string {
         if (state == 1) { return @tr("Main" => "{} ({}) failed to mount at {}. Do not make it mount automatically; check the disk first.", label, size, mount); }
@@ -275,10 +279,44 @@ export global Theme {
     }
     // One size format for every row, so a 4 GB app never reads "4096 MB".
     public pure function size(mb: float) -> string {
-        return mb >= 1000 ? @tr("Main" => "{} GB", Math.round(mb / 100) / 10) : @tr("Main" => "{} MB", Math.round(mb));
+        // Under 1 MB (a few config files) is shown in KB, not as "0 MB".
+        return mb >= 1000 ? @tr("Main" => "{} GB", Math.round(mb / 100) / 10)
+            : mb > 0 && mb < 1 ? @tr("Main" => "{} KB", Math.round(mb * 1000))
+            : @tr("Main" => "{} MB", Math.round(mb));
+    }
+    // Actions whose dialog says "cannot be undone": their button is red. Trash and reinstall ones are neutral.
+    public pure function permanent(action: int) -> bool {
+        return action == 4 || (action >= 8 && action <= 11) || action == 16 || action == 18 || action == 19
+            || (action >= 21 && action <= 29);
     }
     public pure function tier-tone(tier: int) -> color {
         return tier == 0 ? Family.success : tier == 1 ? Family.info : Family.warning;
+    }
+}
+
+// Fluent's light button is white on an almost white page; a hairline makes it read as a button.
+component Button inherits Rectangle {
+    in property <string> text <=> inner.text;
+    in property <image> icon <=> inner.icon;
+    in property <bool> colorize-icon <=> inner.colorize-icon;
+    in property <bool> enabled <=> inner.enabled;
+    callback clicked <=> inner.clicked;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    HorizontalLayout { inner := FluentButton { } }
+    if !Family.dark : Rectangle { border-width: 1px; border-color: Family.hairline; border-radius: 4px; }
+}
+
+// A page's scroll area: it reaches into the window's right padding, so the scrollbar sits beside the cards, not on them.
+component ScrollView inherits Rectangle {
+    in-out property <length> content-y <=> view.content-y;
+    out property <length> content-height: view.content-height;
+    vertical-stretch: 1;
+    view := DialogScroll {
+        x: 0px;
+        width: parent.width + 12px;
+        height: parent.height;
+        VerticalLayout { padding-right: 12px; @children }
     }
 }
 
@@ -334,7 +372,7 @@ component NavItem inherits Rectangle {
 // For actions that remove something: outlined in red, so it never looks like the safe choice.
 component DangerButton inherits Rectangle {
     in property <string> text;
-    // Neutral colours for clean-ups the Safe and Almost safe tabs already vouch for; red stays for the rest.
+    // Neutral when it goes to the Trash or can be reinstalled, and on the Safe and Almost safe tabs.
     in property <bool> calm;
     in property <bool> enabled: true;
     callback clicked();
@@ -406,8 +444,7 @@ component AppIcon inherits Rectangle {
 component RowItem inherits VerticalLayout {
     in property <Row> item;
     in property <bool> open;
-    // The active filters (0 = All). A chip that repeats the filter is left out; every shown row has it.
-    in property <int> status-filter;
+    // The active Kind filter (0 = All). A chip that repeats it is left out; every shown row has it.
     in property <int> rec-filter;
     callback toggle();
     callback act();
@@ -425,6 +462,8 @@ component RowItem inherits VerticalLayout {
     Rectangle {
         height: 54px;
         background: head-ta.has-hover || root.open ? Palette.foreground.with-alpha(0.06) : transparent;
+        // Below the content, so the switch gets its own clicks.
+        head-ta := TouchArea { clicked => { root.toggle(); } }
         HorizontalLayout {
             padding-left: 12px;
             padding-right: 12px;
@@ -457,45 +496,55 @@ component RowItem inherits VerticalLayout {
                 width: 96px;
                 Chip { text: root.item.essential ? @tr("Main" => "Essential") : @tr("Main" => "Optional"); tone: root.item.essential ? Family.warning : Family.info; }
             }
-            if root.status-filter == 0 : VerticalLayout {
+            VerticalLayout {
                 alignment: center;
-                width: 96px;
-                Chip { text: root.item.state == 0 ? @tr("Main" => "Enabled") : @tr("Main" => "Disabled"); tone: root.item.state == 0 ? Family.success : Theme.muted; }
+                Switch {
+                    accessible-label: root.item.name;
+                    checked: root.item.state == 0;
+                    // Put back at once: it only moves when the confirmed change comes back from the rescan.
+                    toggled => {
+                        self.checked = root.item.state == 0;
+                        root.act();
+                    }
+                }
             }
             VerticalLayout { alignment: center; Icon { source: root.open ? @image-url("icons/chevron-down.svg") : @image-url("icons/chevron-right.svg"); width: 14px; height: 14px; } }
         }
-        head-ta := TouchArea { clicked => { root.toggle(); } }
     }
 
-    if root.open : VerticalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        padding-bottom: 12px;
-        spacing: 8px;
-        if root.item.essential : Text {
-            text: @tr("Main" => "Part of the desktop. Disabling it may break your session.");
-            wrap: word-wrap;
-            color: Family.danger;
-        }
-        Text { text: root.explain(); wrap: word-wrap; color: Palette.foreground; }
-        TextInput { read-only: true; selection-background-color: Palette.selection-background; selection-foreground-color: Palette.selection-foreground; text: @tr("Main" => "Command: {}", root.item.exec); wrap: word-wrap; font-size: Family.body; color: Family.muted; }
-        HorizontalLayout {
+    // Shaded with its row and indented under the name (12 + 32 icon + 10).
+    if root.open : Rectangle {
+        background: Palette.foreground.with-alpha(0.06);
+        VerticalLayout {
+            padding-left: 54px;
+            padding-right: 12px;
+            padding-bottom: 12px;
             spacing: 8px;
-            TextInput { read-only: true; selection-background-color: Palette.selection-background; selection-foreground-color: Palette.selection-foreground; text: @tr("Main" => "File: {}", root.item.source); wrap: word-wrap; font-size: Family.body; color: Family.muted; horizontal-stretch: 1; }
-            Button { text: @tr("Main" => "Open in editor"); clicked => { root.edit(); } }
-        }
-        HorizontalLayout {
-            spacing: 8px;
-            Text { text: @tr("Main" => "Start delay in seconds (0 = none):"); color: Palette.foreground; font-size: Family.body; vertical-alignment: center; }
-            delay-edit := LineEdit { width: 80px; input-type: number; text: root.item.delay; }
-            Button { text: @tr("Main" => "Set delay"); clicked => { root.set-delay(delay-edit.text.to-float()); } }
-        }
-        HorizontalLayout {
-            alignment: start;
-            Button {
-                text: root.item.state == 0 ? @tr("Main" => "Disable at startup") : @tr("Main" => "Enable");
-                primary: root.item.state == 0;
-                clicked => { root.act(); }
+            if root.item.essential : Text {
+                text: @tr("Main" => "Part of the desktop. Disabling it may break your session.");
+                wrap: word-wrap;
+                color: Family.danger;
+            }
+            Text { text: root.explain(); wrap: word-wrap; color: Palette.foreground; }
+            TextInput { read-only: true; selection-background-color: Palette.selection-background; selection-foreground-color: Palette.selection-foreground; text: @tr("Main" => "Command: {}", root.item.exec); wrap: word-wrap; font-size: Family.body; color: Family.muted; }
+            HorizontalLayout {
+                spacing: 8px;
+                TextInput { read-only: true; selection-background-color: Palette.selection-background; selection-foreground-color: Palette.selection-foreground; text: @tr("Main" => "File: {}", root.item.source); wrap: word-wrap; font-size: Family.body; color: Family.muted; horizontal-stretch: 1; }
+                Button { text: @tr("Main" => "Open in editor"); clicked => { root.edit(); } }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                Text { text: @tr("Main" => "Start delay in seconds (0 = none):"); color: Palette.foreground; font-size: Family.body; vertical-alignment: center; }
+                delay-edit := LineEdit { width: 80px; input-type: number; text: root.item.delay; }
+                Button { text: @tr("Main" => "Set delay"); clicked => { root.set-delay(delay-edit.text.to-float()); } }
+            }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: root.item.state == 0 ? @tr("Main" => "Disable at startup") : @tr("Main" => "Enable");
+                    clicked => { root.act(); }
+                }
             }
         }
     }
@@ -551,15 +600,19 @@ component ServiceItem inherits VerticalLayout {
             if root.run-filter == 0 : VerticalLayout {
                 alignment: center;
                 width: 80px;
-                Chip { text: root.item.active ? @tr("Main" => "Running") : @tr("Main" => "Stopped"); tone: root.item.active ? Family.success : Theme.muted; }
+                // Running is the normal case: only the exception gets a badge.
+                if !root.item.active : Chip { text: @tr("Main" => "Stopped"); tone: Theme.muted; }
             }
             VerticalLayout { alignment: center; Icon { source: root.open ? @image-url("icons/chevron-down.svg") : @image-url("icons/chevron-right.svg"); width: 14px; height: 14px; } }
         }
         head-ta := TouchArea { clicked => { root.toggle(); } }
     }
 
-    if root.open : VerticalLayout {
-        padding-left: 12px;
+    // Shaded with its row and indented. Problems first, then what Disable does, then the plain facts.
+    if root.open : Rectangle {
+      background: Palette.foreground.with-alpha(0.06);
+      VerticalLayout {
+        padding-left: 24px;
         padding-right: 12px;
         padding-bottom: 12px;
         spacing: 8px;
@@ -568,24 +621,26 @@ component ServiceItem inherits VerticalLayout {
             wrap: word-wrap;
             color: Family.danger;
         }
+        if root.item.failed : Text { text: @tr("Main" => "Failed the last time it ran."); wrap: word-wrap; color: Family.danger; }
+        if root.item.delay > 0 : Text {
+            text: @tr("Main" => "Held back the desktop for {} s at the last boot.", root.item.delay);
+            wrap: word-wrap;
+            color: Family.warning;
+        }
+        if root.item.restarts > 0 : Text {
+            text: @tr("Main" => "Restarted {} times since boot.", root.item.restarts);
+            wrap: word-wrap;
+            color: Family.warning;
+        }
         Text {
             text: root.item.enabled ? @tr("Main" => "Starts at boot. Disabling it stops it from starting and, unless something depends on it, stops it now.")
                 : @tr("Main" => "Disabled. Enable starts it now and at every boot.");
             wrap: word-wrap;
             color: Palette.foreground;
         }
+        VerticalLayout {
+          spacing: 2px;
         if root.item.active : Text { text: @tr("Main" => "Running now."); color: Family.muted; font-size: Family.body; }
-        if root.item.delay > 0 : Text {
-            text: @tr("Main" => "Held back the desktop for {} s at the last boot.", root.item.delay);
-            wrap: word-wrap;
-            color: Family.warning;
-        }
-        if root.item.failed : Text { text: @tr("Main" => "Failed the last time it ran."); wrap: word-wrap; color: Family.danger; }
-        if root.item.restarts > 0 : Text {
-            text: @tr("Main" => "Restarted {} times since boot.", root.item.restarts);
-            wrap: word-wrap;
-            color: Family.warning;
-        }
         if root.item.triggers != "" : Text {
             text: @tr("Main" => "Started on demand by {}: disabling it may not keep it from starting.", root.item.triggers);
             wrap: word-wrap;
@@ -620,12 +675,12 @@ component ServiceItem inherits VerticalLayout {
             color: Family.muted;
             font-size: Family.body;
         }
+        }
         HorizontalLayout {
             alignment: start;
             spacing: 8px;
             Button {
                 text: root.item.enabled ? @tr("Main" => "Disable") : @tr("Main" => "Enable");
-                primary: root.item.enabled;
                 clicked => { root.act(); }
             }
             Button {
@@ -641,6 +696,7 @@ component ServiceItem inherits VerticalLayout {
                 clicked => { root.docs(); }
             }
         }
+      }
     }
 
     Rectangle { height: 1px; background: Family.hairline; }
@@ -680,7 +736,7 @@ component AppItem inherits VerticalLayout {
             }
             Text {
                 text: root.item.last == "" ? "–" : root.item.last;
-                width: 80px;
+                width: 96px;
                 color: Family.muted;
                 font-size: Family.body;
                 horizontal-alignment: right;
@@ -742,6 +798,7 @@ component AppItem inherits VerticalLayout {
         if root.item.source != 3 : HorizontalLayout {
             alignment: start;
             DangerButton {
+                calm: true;
                 text: root.item.source == 2 ? @tr("Main" => "Move to Trash") : @tr("Main" => "Uninstall");
                 clicked => { root.act(); }
             }
@@ -782,7 +839,7 @@ component LeftItem inherits VerticalLayout {
                 vertical-alignment: center;
             }
             VerticalLayout { alignment: center; IconButton { source: @image-url("icons/folder.svg"); label: @tr("Main" => "Open folder"); clicked => { root.open(); } } }
-            VerticalLayout { alignment: center; DangerButton { text: @tr("Main" => "Move to Trash"); clicked => { root.act(); } } }
+            VerticalLayout { alignment: center; DangerButton { calm: true; text: @tr("Main" => "Move to Trash"); clicked => { root.act(); } } }
         }
     }
 
@@ -897,6 +954,9 @@ component Tile inherits Rectangle {
     in property <string> label;
     in property <color> tone: Palette.foreground;
     in property <bool> link;
+    // A tab (Space): the name above the value, raised when `active`; an empty value is left out.
+    in property <bool> tab;
+    in property <bool> active;
     // Optional; only the dashboard tiles set it.
     in property <image> icon;
     in property <color> icon-tone: Palette.foreground.with-alpha(0.62);
@@ -905,8 +965,16 @@ component Tile inherits Rectangle {
     horizontal-stretch: 1;
     preferred-width: 0px;
     border-width: 1px;
-    border-color: root.link && touch.has-hover ? Palette.accent-background : Family.hairline;
+    // Not the accent (green on Mint would read as "safe"), as on `FilterBar`.
+    border-color: root.active ? Palette.foreground.with-alpha(0.55) : root.link && touch.has-hover ? Palette.foreground.with-alpha(0.4) : Family.hairline;
+    background: root.active ? Palette.foreground.with-alpha(0.08) : transparent;
     border-radius: Family.radius;
+    // A role must be a constant, so a tab gets it from a child.
+    if root.tab : Rectangle {
+        accessible-role: AccessibleRole.tab;
+        accessible-label: root.label + " " + root.value;
+        accessible-action-default => { root.clicked(); }
+    }
     HorizontalLayout {
         padding: 10px;
         spacing: 10px;
@@ -915,9 +983,10 @@ component Tile inherits Rectangle {
             spacing: 2px;
             horizontal-stretch: 1;
             // While scanning: a grey block the height of the number, so no "0" passes as a result.
-            if Theme.loading : Rectangle { height: Family.page-title * 1.3; Rectangle { x: 0px; y: (parent.height - 18px) / 2; width: 56px; height: 18px; border-radius: Family.radius; background: Palette.foreground.with-alpha(0.10); } }
-            if !Theme.loading : Text { text: root.value; font-size: Family.page-title; font-weight: Family.page-weight; color: root.tone; overflow: elide; }
-            Text { text: root.label; font-size: Family.body; color: Family.muted; overflow: elide; }
+            if root.tab : Text { text: root.label; font-size: Family.body; font-weight: Family.section-weight; color: Palette.foreground; overflow: elide; }
+            if Theme.loading && !(root.tab && root.value == "") : Rectangle { height: Family.page-title * 1.3; Rectangle { x: 0px; y: (parent.height - 18px) / 2; width: 56px; height: 18px; border-radius: Family.radius; background: Palette.foreground.with-alpha(0.10); } }
+            if !Theme.loading && !(root.tab && root.value == "") : Text { text: root.value; font-size: Family.page-title; font-weight: Family.page-weight; color: root.tone; overflow: elide; }
+            if !root.tab : Text { text: root.label; font-size: Family.body; color: Family.muted; overflow: elide; }
         }
     }
     // Only tiles with `link` react, so the other dashboards keep plain tiles.
@@ -1029,8 +1098,6 @@ component Section inherits Rectangle {
     in property <color> badge-tone: Theme.muted;
     in property <string> action;
     in property <bool> action-enabled: true;
-    // The one main action of the page is drawn filled.
-    in property <bool> action-primary;
     // A second, quiet header button (for example Hide).
     in property <string> action2;
     callback action-clicked();
@@ -1038,7 +1105,8 @@ component Section inherits Rectangle {
     callback clicked();
     in-out property <bool> open: !root.collapsible;
     border-width: 1px;
-    border-color: root.link && whole.has-hover ? Palette.accent-background : Family.hairline;
+    // Neutral, not the accent: a green outline around "Suspicious" findings reads as "all fine".
+    border-color: root.link && whole.has-hover ? Palette.foreground.with-alpha(0.4) : Family.hairline;
     border-radius: Family.radius;
     height: inner.preferred-height;
     inner := VerticalLayout {
@@ -1062,7 +1130,7 @@ component Section inherits Rectangle {
             if root.badge != "" : VerticalLayout { alignment: center; Chip { text: root.badge; tone: root.badge-tone; } }
             Text { text: root.empty == "" ? root.total : ""; color: Family.muted; vertical-alignment: center; }
             if root.action2 != "" : Button { text: root.action2; clicked => { root.action2-clicked(); } }
-            if root.action != "" : Button { text: root.action; primary: root.action-primary; enabled: root.action-enabled; clicked => { root.action-clicked(); } }
+            if root.action != "" : Button { text: root.action; enabled: root.action-enabled; clicked => { root.action-clicked(); } }
             if root.status : HorizontalLayout {
                 spacing: 2px;
                 Text { text: @tr("Main" => "Open"); color: Family.info; font-size: Family.body; vertical-alignment: center; }
@@ -1247,6 +1315,82 @@ component LearnMore inherits VerticalLayout {
 }
 
 // A mounted filesystem with its usage bar; the bar turns amber at 70% and red at 90%.
+// One unit of the boot chain. A service row opens it on the Services page; other units are not listed there.
+component BootLink inherits Rectangle {
+    in property <Link> l;
+    in property <bool> disk-warning;
+    callback open();
+    height: 28px;
+    background: root.l.service && ta.has-hover ? Palette.foreground.with-alpha(0.06) : transparent;
+    // A role must be a constant, so a service row gets it from a child.
+    if root.l.service : Rectangle {
+        accessible-role: button;
+        accessible-label: root.l.unit;
+        accessible-action-default => { root.open(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+        Text { text: root.l.unit; width: 230px; overflow: elide; color: Palette.foreground; font-weight: root.l.slowest ? Family.section-weight : 400; vertical-alignment: center; }
+        Text { text: @tr("Main" => "at {} s", root.l.at); width: 80px; color: Family.muted; font-size: Family.body; vertical-alignment: center; }
+        Rectangle {
+            horizontal-stretch: 1;
+            Rectangle { x: 0px; width: parent.width * root.l.frac; height: 12px; background: root.l.slowest ? Family.danger : Family.info; }
+        }
+        Text { text: root.l.took > 0 ? @tr("Main" => "+ {} s", root.l.took) : ""; width: 64px; color: Palette.foreground; font-size: Family.body; horizontal-alignment: right; vertical-alignment: center; }
+        VerticalLayout {
+            alignment: center;
+            width: 150px;
+            if root.l.mount && root.l.took >= 2 && !root.disk-warning : Text {
+                text: @tr("Main" => "Slow mount: x-systemd.automount in /etc/fstab mounts it on first use.");
+                wrap: word-wrap;
+                font-size: Family.caption;
+                color: Family.muted;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            width: 14px;
+            if root.l.service : Icon { source: @image-url("icons/chevron-right.svg"); width: 14px; height: 14px; }
+        }
+    }
+    if root.l.service && fs.has-focus : Rectangle { border-width: 2px; border-color: Palette.accent-background; border-radius: Family.control-radius; }
+    fs := FocusScope {
+        enabled: root.l.service;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") { root.open(); return accept; }
+            return reject;
+        }
+        ta := TouchArea { enabled: root.l.service; mouse-cursor: pointer; clicked => { root.open(); } }
+    }
+}
+
+// A column caption that sorts its list on click; `arrow` is empty on the other columns.
+component SortHeader inherits Rectangle {
+    in property <string> text;
+    in property <image> arrow;
+    in property <bool> right;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        alignment: root.right ? end : start;
+        spacing: 2px;
+        Text { text: root.text; color: root.arrow.width > 0 || ta.has-hover ? Palette.foreground : Family.muted; font-size: Family.caption; vertical-alignment: center; }
+        if root.arrow.width > 0 : VerticalLayout { alignment: center; Icon { source: root.arrow; width: 12px; height: 12px; } }
+    }
+    if fs.has-focus : Rectangle { border-width: 2px; border-color: Palette.accent-background; border-radius: Family.control-radius; }
+    fs := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") { root.clicked(); return accept; }
+            return reject;
+        }
+        ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    }
+}
+
 component MountRow inherits HorizontalLayout {
     in property <Mnt> m;
     spacing: 10px;
@@ -1437,6 +1581,7 @@ export component Main inherits Window {
     in property <float> res-mb;
     // Sums for the Must analyze card headers (set in `set_totals`; Docker's is what a prune frees).
     in property <float> docker-mb;
+    in property <float> docker-builder-mb;
     in property <[DockerGroup]> docker-groups;
     callback docker-review(int);
     // Snapshots only: the first project starts open.
@@ -1461,6 +1606,12 @@ export component Main inherits Window {
     in-out property <int> app-action;
     in-out property <int> app-source;
     in-out property <string> app-id;
+    // The display name, for the uninstall title; `app-id` is what the command takes.
+    in-out property <string> app-name;
+    // What the Must analyze tab lists (`set_totals`): a count, on purpose not a size.
+    in property <int> review-count;
+    // "Checked, fine" entries are not counted, as on the Security page.
+    property <int> sec-total: root.sec-suspicious + root.sec-look + root.sec-info;
     in-out property <string> app-cmd;
     in-out property <float> app-freed;
     in-out property <string> app-note;
@@ -1472,6 +1623,8 @@ export component Main inherits Window {
     callback set-delay(string, int);
     // Slint has no substring test, so Rust does it (case-insensitive).
     pure callback contains(string, string) -> bool;
+    // Total of the rows of a list that can go (`keep == 0`), for the card headers.
+    pure callback list-mb([Left]) -> float;
     callback boot-rescan();
     callback health-rescan();
     callback sys-rescan();
@@ -1500,6 +1653,16 @@ export component Main inherits Window {
     pure function sort-icon(i: int) -> image {
         return root.app-sort != i ? @image-url("") : (i == 1) != root.app-sort-flip ? @image-url("icons/chevron-up.svg") : @image-url("icons/chevron-down.svg");
     }
+    // The same column again reverses the order; another one starts with its own order.
+    function sort-by(i: int) {
+        if (root.app-sort == i) {
+            root.app-sort-flip = !root.app-sort-flip;
+        } else {
+            root.app-sort = i;
+            root.app-sort-flip = false;
+        }
+        root.app-resort();
+    }
     callback app-precheck(int, int, string, float);
     callback app-apply(int, int, string);
     callback storage-rescan();
@@ -1515,6 +1678,8 @@ export component Main inherits Window {
     callback bulk-apply();
     in-out property <bool> bulk-confirming;
     in-out property <int> bulk-tier;
+    // The action of a one-list review, for the colour of its button; -1 for a tier.
+    in-out property <int> bulk-action: -1;
     in property <[BulkRow]> bulk;
     in property <string> bulk-cmds;
     // What the ticked rows with a `detail` remove, one sentence per row (built by Rust through `Tr`).
@@ -1610,7 +1775,7 @@ export component Main inherits Window {
     // Area status for the sidebar dots and the Overview cards (see `Theme.level-color`). Problems show as soon as any
     // part reports one; "fine" needs every part scanned. Space reads the disks only, not Leftovers. The 30 s and 60 s
     // boot limits are a rule of thumb.
-    property <bool> all-disks;
+    in-out property <bool> all-disks;
     // Storage group: 0 safe, 1 almost safe (older than `old-days`), 2 must analyze (one by one), 3 look only. The Space
     // dashboard sets it before opening the page.
     in-out property <int> store-group;
@@ -1695,9 +1860,9 @@ export component Main inherits Window {
             && root.contains(r.name + " " + r.id, root.app-query);
     }
 
-    // Holds the report for "Copy all" (no clipboard crate). Outside every layout: a 0-wide child inside one caps the
+    // Holds the System report or the History log for "Copy all" (no clipboard crate). Outside every layout: a 0-wide child inside one caps the
     // layout's maximum width and shrinks the whole window. Zero size rather than hidden so it can still copy.
-    copy-box := TextInput { x: 0px; y: 0px; width: 0px; height: 0px; read-only: true; text: root.sys-report; }
+    copy-box := TextInput { x: 0px; y: 0px; width: 0px; height: 0px; read-only: true; text: root.page == 5 ? root.history-text : root.sys-report; }
 
     HorizontalLayout {
         Rectangle {
@@ -1822,7 +1987,6 @@ export component Main inherits Window {
                         for r in root.rows : VerticalLayout {
                             if root.shown(r) : RowItem {
                                 item: r;
-                                status-filter: root.status-filter;
                                 rec-filter: root.rec-filter;
                                 open: root.open-file == r.file;
                                 toggle => { root.open-file = root.open-file == r.file ? "" : r.file; }
@@ -1972,37 +2136,17 @@ export component Main inherits Window {
                                 + "\n\n" + @tr("Main" => "The critical chain is the line of units that each had to wait for the one before it. Only those delay the desktop; other units start at the same time and cost nothing.");
                         }
                         if root.chain.length == 0 && !root.boot-busy : Text { text: @tr("Main" => "Nothing found."); color: Family.muted; }
-                        for l in root.chain : HorizontalLayout {
-                            spacing: 10px;
-                            height: 28px;
-                            Text { text: l.unit; width: 230px; overflow: elide; color: Palette.foreground; font-weight: l.slowest ? Family.section-weight : 400; vertical-alignment: center; }
-                            Text { text: @tr("Main" => "at {} s", l.at); width: 80px; color: Family.muted; font-size: Family.body; vertical-alignment: center; }
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                Rectangle { x: 0px; width: parent.width * l.frac; height: 12px; background: l.slowest ? Family.danger : Family.info; }
-                            }
-                            Text { text: l.took > 0 ? @tr("Main" => "+ {} s", l.took) : ""; width: 64px; color: Palette.foreground; font-size: Family.body; horizontal-alignment: right; vertical-alignment: center; }
-                            VerticalLayout {
-                                alignment: center;
-                                width: 150px;
-                                if l.mount && l.took >= 2 && !root.disk-warning : Text {
-                                    text: @tr("Main" => "Slow mount: x-systemd.automount in /etc/fstab mounts it on first use.");
-                                    wrap: word-wrap;
-                                    font-size: Family.caption;
-                                    color: Family.muted;
-                                }
-                                if l.optional : Button {
-                                    text: @tr("Main" => "See in Services");
-                                    clicked => {
-                                        // Reset the filters: the unit may be protected or disabled.
-                                        root.svc-status-filter = 0;
-                                        root.svc-rec-filter = 0;
-                                        root.svc-run-filter = 0;
-                                        root.svc-query = l.unit;
-                                        root.open-unit = l.unit;
-                                        root.page = 1;
-                                    }
-                                }
+                        for l in root.chain : BootLink {
+                            l: l;
+                            disk-warning: root.disk-warning;
+                            open => {
+                                root.go(1);
+                                // Reset the filters: the unit may be protected or disabled.
+                                root.svc-status-filter = 0;
+                                root.svc-rec-filter = 0;
+                                root.svc-run-filter = 0;
+                                root.svc-query = l.unit;
+                                root.open-unit = l.unit;
                             }
                         }
 
@@ -2395,20 +2539,6 @@ export component Main inherits Window {
                     }
                     VerticalLayout { alignment: end; horizontal-stretch: 1; SearchBox { text <=> root.app-query; placeholder: @tr("Main" => "Search"); typed: root.typed; seq: root.typed-seq; min-width: 60px; } }
                 }
-                HorizontalLayout {
-                    spacing: 10px;
-                    Text { text: @tr("Main" => "Sort by"); color: Family.muted; vertical-alignment: center; }
-                    FilterBar {
-                        labels: [@tr("Main" => "Size"), @tr("Main" => "Name"), @tr("Main" => "Date")];
-                        icons: [root.sort-icon(0), root.sort-icon(1), root.sort-icon(2)];
-                        tones: [Palette.foreground, Palette.foreground, Palette.foreground];
-                        selected <=> root.app-sort;
-                        flip <=> root.app-sort-flip;
-                        toggle-again: true;
-                        picked => { root.app-resort(); }
-                    }
-                    Rectangle { }
-                }
                 // Column captions: the same padding, spacing and widths as the head of `AppItem`.
                 Rectangle {
                     height: 22px;
@@ -2417,9 +2547,9 @@ export component Main inherits Window {
                         padding-right: 12px;
                         spacing: 10px;
                         Rectangle { width: 32px; }
-                        Text { text: @tr("Main" => "Name"); color: Family.muted; font-size: Family.caption; vertical-alignment: center; horizontal-stretch: 1; }
-                        Text { text: @tr("Main" => "Size"); color: Family.muted; font-size: Family.caption; vertical-alignment: center; horizontal-alignment: right; width: 80px; }
-                        Text { text: @tr("Main" => "Date"); color: Family.muted; font-size: Family.caption; vertical-alignment: center; horizontal-alignment: right; width: 80px; }
+                        SortHeader { text: @tr("Main" => "Name"); arrow: root.sort-icon(1); horizontal-stretch: 1; clicked => { root.sort-by(1); } }
+                        SortHeader { text: @tr("Main" => "Size"); arrow: root.sort-icon(0); right: true; width: 80px; clicked => { root.sort-by(0); } }
+                        SortHeader { text: @tr("Main" => "Last activity"); arrow: root.sort-icon(2); right: true; width: 96px; clicked => { root.sort-by(2); } }
                         Text { text: @tr("Main" => "Source"); color: Family.muted; font-size: Family.caption; vertical-alignment: center; width: 80px; }
                         if root.app-rec-filter == 0 : Text { text: @tr("Main" => "Kind"); color: Family.muted; font-size: Family.caption; vertical-alignment: center; width: 96px; }
                         Rectangle { width: 14px; }
@@ -2462,72 +2592,81 @@ export component Main inherits Window {
                         alignment: start;
                         spacing: 10px;
 
-                        // On top so the space a clean-up frees shows right away.
-                        // Not a `link` card: its touch area would cover the show-more toggle.
-                        Section {
-                            title: @tr("Main" => "Disks");
-                            icon: @image-url("icons/hard-drive.svg");
-                            if root.store-busy && root.mounts.length == 0 : Text { text: @tr("Main" => "Working..."); color: Family.muted; }
-                            // Fullest first (sorted in main.rs); only the top three until asked. Spacing 0 and padded
-                            // rows, so a hidden row leaves no gap.
-                            VerticalLayout {
-                                spacing: 0px;
-                                for m[i] in root.mounts : VerticalLayout {
-                                    if i < 3 || root.all-disks : VerticalLayout { padding-top: 3px; padding-bottom: 3px; MountRow { m: m; } }
-                                }
-                            }
-                            if root.mounts.length > 3 : Rectangle {
-                                height: 24px;
-                                HorizontalLayout {
-                                    alignment: start;
-                                    spacing: 4px;
-                                    Text {
-                                        text: root.all-disks ? @tr("Main" => "Show fewer") : @tr("Main" => "Show {} more disks", root.mounts.length - 3);
-                                        color: Family.info;
-                                        font-size: Family.body;
-                                        vertical-alignment: center;
-                                    }
-                                    VerticalLayout { alignment: center; Icon { source: root.all-disks ? @image-url("icons/chevron-up.svg") : @image-url("icons/chevron-down.svg"); tone: Family.info; width: 14px; height: 14px; } }
-                                }
-                                TouchArea { mouse-cursor: pointer; clicked => { root.all-disks = !root.all-disks; } }
-                            }
-                        }
+                        // On top so the space a clean-up frees shows right away. One line: the fullest disk, the rest on demand.
+                        // Three columns, so the opened disks line up under the first one.
                         HorizontalLayout {
                             spacing: 10px;
-                            Tile { value: root.size(root.safe-free-mb); label: @tr("Main" => "safe to clean"); icon: Theme.tier-icon(0); icon-tone: Theme.tier-tone(0); tone: Theme.tier-tone(0); link: true; clicked => { root.store-group = 0; } }
-                            Tile { value: root.size(root.almost-free-mb); label: @tr("Main" => "almost safe to clean"); icon: Theme.tier-icon(1); icon-tone: Theme.tier-tone(1); tone: Theme.tier-tone(1); link: true; clicked => { root.store-group = 1; } }
-                            Tile { value: @tr("Main" => "{} MB", root.trash-mb); label: @tr("Main" => "in the Trash"); icon: @image-url("icons/trash.svg"); link: true; clicked => { root.store-group = 2; } }
-                        }
-                        Text {
-                            text: @tr("Main" => "What takes space and what software left behind, sorted by how safe it is to remove. Safe and Almost safe can be cleaned together after you review the list and the commands; the rest is one item at a time. Your documents are never listed.");
-                            wrap: word-wrap;
-                            color: Family.muted;
-                        }
-                        HorizontalLayout {
-                            alignment: start;
-                            FilterBar {
-                                labels: [@tr("Main" => "Safe"), @tr("Main" => "Almost safe"), @tr("Main" => "Must analyze"), @tr("Main" => "Look only")];
-                                icons: [Theme.tier-icon(0), Theme.tier-icon(1), Theme.tier-icon(2), @image-url("icons/info.svg")];
-                                tones: [Theme.tier-tone(0), Theme.tier-tone(1), Theme.tier-tone(2), Family.muted];
-                                selected <=> root.store-group;
+                            VerticalLayout { alignment: start; padding-top: 2px; Icon { source: @image-url("icons/hard-drive.svg"); width: 18px; height: 18px; } }
+                            Text { text: @tr("Main" => "Disks"); height: 22px; font-size: Family.title; font-weight: Family.section-weight; color: Palette.foreground; vertical-alignment: center; }
+                            if root.store-busy && root.mounts.length == 0 : Text { text: @tr("Main" => "Working..."); height: 22px; color: Family.muted; vertical-alignment: center; }
+                            // Fullest first (sorted in main.rs).
+                            VerticalLayout {
+                                alignment: start;
+                                horizontal-stretch: 1;
+                                // Spacing 0 and padded rows, so a hidden row leaves no gap.
+                                spacing: 0px;
+                                for m[i] in root.mounts : VerticalLayout {
+                                    if i == 0 || root.all-disks : VerticalLayout { padding-top: i == 0 ? 0px : 6px; MountRow { m: m; } }
+                                }
                             }
+                            if root.mounts.length > 1 : VerticalLayout {
+                                alignment: start;
+                                Rectangle {
+                                    width: more.preferred-width;
+                                    height: 22px;
+                                    more := HorizontalLayout {
+                                        spacing: 4px;
+                                        Text {
+                                            text: root.all-disks ? @tr("Main" => "Show fewer") : @tr("Main" => "Show {} more disks", root.mounts.length - 1);
+                                            color: Family.info;
+                                            font-size: Family.body;
+                                            vertical-alignment: center;
+                                        }
+                                        VerticalLayout { alignment: center; Icon { source: root.all-disks ? @image-url("icons/chevron-up.svg") : @image-url("icons/chevron-down.svg"); tone: Family.info; width: 14px; height: 14px; } }
+                                    }
+                                    TouchArea { mouse-cursor: pointer; clicked => { root.all-disks = !root.all-disks; } }
+                                }
+                            }
+                        }
+                        // The totals are the tabs. Only Safe and Almost safe have one: the rest is checked list by list.
+                        tabs := FocusScope {
+                            key-pressed(event) => {
+                                if (event.text == Key.LeftArrow) { root.store-group = max(0, root.store-group - 1); return accept; }
+                                if (event.text == Key.RightArrow) { root.store-group = min(3, root.store-group + 1); return accept; }
+                                return reject;
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Tile { tab: true; link: true; active: root.store-group == 0; label: @tr("Main" => "Safe"); value: root.size(root.safe-free-mb); icon: Theme.tier-icon(0); icon-tone: Theme.tier-tone(0); tone: Theme.tier-tone(0); clicked => { root.store-group = 0; tabs.focus(); } }
+                                Tile { tab: true; link: true; active: root.store-group == 1; label: @tr("Main" => "Almost safe"); value: root.size(root.almost-free-mb); icon: Theme.tier-icon(1); icon-tone: Theme.tier-tone(1); tone: Theme.tier-tone(1); clicked => { root.store-group = 1; tabs.focus(); } }
+                                Tile { tab: true; link: true; active: root.store-group == 2; label: @tr("Main" => "Must analyze"); value: root.review-count > 0 ? @tr("Main" => "{} items", root.review-count) : ""; tone: Family.muted; icon: Theme.tier-icon(2); icon-tone: Theme.tier-tone(2); clicked => { root.store-group = 2; tabs.focus(); } }
+                                Tile { tab: true; link: true; active: root.store-group == 3; label: @tr("Main" => "Look only"); value: root.look-scanned ? @tr("Main" => "{} items", root.top-folders.length + root.big-files.length + root.games.length) : ""; tone: Family.muted; icon: @image-url("icons/info.svg"); clicked => { root.store-group = 3; tabs.focus(); } }
+                            }
+                            if tabs.has-focus : Rectangle { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; border-width: 2px; border-color: Palette.accent-background; border-radius: Family.radius; }
                         }
 
                         // One group at a time. A group is rebuilt when picked, so it always starts at the top.
                         if root.store-group == 0 : VerticalLayout {
                         spacing: 10px;
-                        Section {
-                            title: @tr("Main" => "Safe to remove");
-                            tier: 0;
-                            sub: @tr("Main" => "Caches, downloaded package files, old logs, Docker's build cache, unused Flatpak runtimes, leftovers of removed kernels and packages nothing needs: the system or the app makes them again when needed, or nothing uses them any more. The review lists every package before anything runs.");
-                            action: @tr("Main" => "Review and clean up..."); action-primary: true;
-                            action-enabled: !root.store-busy && !root.app-busy;
-                            action-clicked => { root.bulk-plan(0); }
+                        HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                text: @tr("Main" => "Clean up {}...", root.size(root.safe-free-mb));
+                                enabled: !root.store-busy && !root.app-busy && root.safe-free-mb > 0;
+                                clicked => { root.bulk-plan(0); }
+                            }
+                        }
+                        LearnMore {
+                            label: @tr("Main" => "What are these?");
+                            text: @tr("Main" => "Caches, downloaded package files, old logs, Docker's build cache, unused Flatpak runtimes, leftovers of removed kernels and packages nothing needs: the system or the app makes them again when needed, or nothing uses them any more. The review lists every package before anything runs.")
+                                + "\n\n" + @tr("Main" => "Packages nothing needs (apt autoremove): packages that were installed only to support another program that is now gone.")
+                                + "\n\n" + @tr("Main" => "Unused Flatpak runtimes: shared libraries that no installed Flatpak app needs any more. They are downloaded again if an app asks for them.");
                         }
 
                         Section {
                             title: @tr("Main" => "Caches");
                             tier: 0;
+                            total: root.list-mb(root.caches) > 0 ? root.size(root.list-mb(root.caches)) : "";
                             sub: @tr("Main" => "The biggest folders in ~/.cache. Apps fill them again, so the space comes back over time. Clearing is permanent.");
                             empty: root.caches.length == 0 ? @tr("Main" => "Nothing found.") : "";
                             StoreList { items: root.caches; calm: true; label: @tr("Main" => "Clear"); can-open: true; open(c) => { root.open-folder(1, c.id); } act(c) => { root.app-precheck(9, 0, c.id, c.size-mb); } }
@@ -2536,6 +2675,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Python caches");
                             tier: 0;
+                            total: root.list-mb(root.pycaches) > 0 ? root.size(root.list-mb(root.pycaches)) : "";
                             sub: @tr("Main" => "Compiled Python files (__pycache__) in your projects, one row per project. Python makes them again on the next run. Clearing is permanent.");
                             empty: root.pycaches.length == 0 ? @tr("Main" => "Nothing found.") : "";
                             StoreList { items: root.pycaches; calm: true; label: @tr("Main" => "Clear"); can-open: true; open(c) => { root.open-path(c.path); } act(c) => { root.app-precheck(21, 0, c.id, c.size-mb); } }
@@ -2544,6 +2684,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Browser caches");
                             tier: 0;
+                            total: root.list-mb(root.browsers) > 0 ? root.size(root.list-mb(root.browsers)) : "";
                             sub: @tr("Main" => "Cache, crash reports and the on-device AI models of Chrome, Chromium, Brave and Firefox, and the cache of VS Code, VSCodium and Cursor. Logins, cookies, tabs, history and unsaved editor files stay. Close the app first. Clearing is permanent.");
                             empty: root.browsers.length == 0 ? @tr("Main" => "Nothing found.") : "";
                             StoreList { items: root.browsers; calm: true; label: @tr("Main" => "Clear"); can-open: true; open(c) => { root.open-path(c.path); } act(c) => { root.app-precheck(23, 0, c.id, c.size-mb); } }
@@ -2552,6 +2693,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Flatpak app caches");
                             tier: 0;
+                            total: root.list-mb(root.flatpak-caches) > 0 ? root.size(root.list-mb(root.flatpak-caches)) : "";
                             sub: @tr("Main" => "The cache folder of each Flatpak app (~/.var/app/<app>/cache), from 1 MB. The app makes it again. Settings and saved data are not touched. Close the app first. Clearing is permanent.");
                             empty: root.flatpak-caches.length == 0 ? @tr("Main" => "Nothing found.") : "";
                             StoreList { items: root.flatpak-caches; calm: true; label: @tr("Main" => "Clear"); can-open: true; open(c) => { root.open-path(c.path); } act(c) => { root.app-precheck(26, 0, c.id, c.size-mb); } }
@@ -2560,9 +2702,9 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Downloaded package files");
                             tier: 0;
-                            total: @tr("Main" => "{} MB", root.apt-mb);
+                            total: root.size(root.apt-mb);
                             sub: root.apt-mb > 1 ? @tr("Main" => "Copies of installed packages that APT keeps. Safe to remove; APT downloads them again if needed.") : "";
-                            empty: root.apt-mb <= 1 ? @tr("Main" => "APT keeps {} MB of downloaded packages. Nothing to clean.", root.apt-mb) : "";
+                            empty: root.apt-mb <= 1 ? @tr("Main" => "APT keeps {} of downloaded packages. Nothing to clean.", root.size(root.apt-mb)) : "";
                             if root.apt-mb > 1 : HorizontalLayout {
                                 alignment: end;
                                 DangerButton { calm: true; text: @tr("Main" => "Clean"); enabled: !root.app-busy; clicked => { root.app-precheck(16, 0, "apt-cache", 0); } }
@@ -2572,9 +2714,9 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "System journal");
                             tier: 0;
-                            total: @tr("Main" => "{} MB", root.journal-mb);
-                            sub: root.journal-mb > 105 ? @tr("Main" => "The logs take {} MB. Older entries can be deleted, keeping the newest 100 MB.", root.journal-mb) : "";
-                            empty: root.journal-mb <= 105 ? @tr("Main" => "The logs take {} MB. Nothing to shrink.", root.journal-mb) : "";
+                            total: root.size(root.journal-mb);
+                            sub: root.journal-mb > 105 ? @tr("Main" => "The logs take {}. Older entries can be deleted, keeping the newest 100 MB.", root.size(root.journal-mb)) : "";
+                            empty: root.journal-mb <= 105 ? @tr("Main" => "The logs take {}. Nothing to shrink.", root.size(root.journal-mb)) : "";
                             if root.journal-mb > 105 : HorizontalLayout {
                                 alignment: end;
                                 DangerButton { calm: true; text: @tr("Main" => "Delete old logs"); enabled: !root.app-busy; clicked => { root.app-precheck(10, 0, "journal", 0); } }
@@ -2584,7 +2726,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Old system logs");
                             tier: 0;
-                            total: @tr("Main" => "{} MB", root.rotated-log-mb);
+                            total: root.size(root.rotated-log-mb);
                             sub: root.rotated-log-count > 0 ? @tr("Main" => "{} old copies of the logs in /var/log (the ones named .1, .2.gz and so on). The logs being written now are kept.", root.rotated-log-count) : "";
                             empty: root.rotated-log-count == 0 ? @tr("Main" => "No old system logs.") : "";
                             if root.rotated-log-count > 0 : HorizontalLayout {
@@ -2596,7 +2738,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Crash dumps");
                             tier: 0;
-                            total: @tr("Main" => "{} MB", root.coredump-mb);
+                            total: root.size(root.coredump-mb);
                             sub: root.coredump-count > 0 ? @tr("Main" => "Memory copies of crashed programs: {} in total, most from {}. They only help to debug a crash; the crash stays in the system log.", root.coredump-count, root.coredump-app) : "";
                             empty: root.coredump-count == 0 ? @tr("Main" => "No crash dumps.") : "";
                             if root.coredump-count > 0 : HorizontalLayout {
@@ -2608,6 +2750,7 @@ export component Main inherits Window {
                         if root.docker.length != 0 : Section {
                             title: @tr("Main" => "Docker build cache");
                             tier: 0;
+                            total: root.docker-builder-mb > 0 ? root.size(root.docker-builder-mb) : "";
                             sub: @tr("Main" => "Docker rebuilds it on the next image build. Containers and images are in Must analyze.");
                             HorizontalLayout {
                                 alignment: end;
@@ -2615,21 +2758,15 @@ export component Main inherits Window {
                             }
                         }
 
-                        LearnMore {
-                            label: @tr("Main" => "What are these?");
-                            text: @tr("Main" => "Packages nothing needs (apt autoremove): packages that were installed only to support another program that is now gone.")
-                                + "\n\n" + @tr("Main" => "Unused Flatpak runtimes: shared libraries that no installed Flatpak app needs any more. They are downloaded again if an app asks for them.");
-                        }
-
                         Section {
                             title: @tr("Main" => "Unused Flatpak runtimes");
                             tier: 0;
-                            total: root.rt-list == "" ? "" : @tr("Main" => "{} MB", root.rt-mb);
+                            total: root.rt-list == "" ? "" : root.size(root.rt-mb);
                             empty: root.rt-list == "" ? @tr("Main" => "Nothing to remove. Every Flatpak runtime is used by an installed app.") : "";
                             if root.rt-list != "" : Text { text: root.rt-list; wrap: word-wrap; color: Family.muted; font-size: Family.body; }
                             if root.rt-list != "" : HorizontalLayout {
                                 alignment: end;
-                                DangerButton { calm: true; text: @tr("Main" => "Remove ({} MB)", root.rt-mb); enabled: !root.app-busy; clicked => { root.app-precheck(2, 1, "flatpak-unused", 0); } }
+                                DangerButton { calm: true; text: @tr("Main" => "Remove ({})", root.size(root.rt-mb)); enabled: !root.app-busy; clicked => { root.app-precheck(2, 1, "flatpak-unused", 0); } }
                             }
                         }
 
@@ -2637,12 +2774,12 @@ export component Main inherits Window {
                             title: @tr("Main" => "Packages nothing needs (apt autoremove)");
                             tier: 0;
                             sub: root.auto-list == "" ? "" : @tr("Main" => "Read the list first: a package you use directly can be in it if it was only ever installed as a dependency.");
-                            total: root.auto-list == "" ? "" : @tr("Main" => "{} MB", root.auto-mb);
+                            total: root.auto-list == "" ? "" : root.size(root.auto-mb);
                             empty: root.auto-list == "" ? @tr("Main" => "Nothing to remove.") : "";
                             if root.auto-list != "" : Text { text: root.auto-list; wrap: word-wrap; color: Family.muted; font-size: Family.body; }
                             if root.auto-list != "" : HorizontalLayout {
                                 alignment: end;
-                                DangerButton { calm: true; text: @tr("Main" => "Remove ({} MB)", root.auto-mb); enabled: !root.app-busy; clicked => { root.app-precheck(3, 0, "apt-autoremove", 0); } }
+                                DangerButton { calm: true; text: @tr("Main" => "Remove ({})", root.size(root.auto-mb)); enabled: !root.app-busy; clicked => { root.app-precheck(3, 0, "apt-autoremove", 0); } }
                             }
                         }
 
@@ -2650,7 +2787,7 @@ export component Main inherits Window {
                             title: @tr("Main" => "Leftovers of removed kernels");
                             tier: 0;
                             sub: root.kernel-leftovers.length == 0 ? "" : @tr("Main" => "Headers and tools of kernels that are not installed any more. Nothing boots with them.");
-                            total: root.kernel-leftovers.length == 0 ? "" : @tr("Main" => "{} MB", root.kernel-leftovers-mb);
+                            total: root.kernel-leftovers.length == 0 ? "" : root.size(root.kernel-leftovers-mb);
                             empty: root.kernel-leftovers.length == 0 ? @tr("Main" => "Nothing to remove.") : "";
                             action: root.kernel-leftovers.length > 1 ? @tr("Main" => "Review and clean up...") : "";
                             action-enabled: !root.app-busy;
@@ -2661,18 +2798,23 @@ export component Main inherits Window {
 
                         if root.store-group == 1 : VerticalLayout {
                         spacing: 10px;
-                        Section {
-                            title: @tr("Main" => "Almost safe");
-                            tier: 1;
-                            sub: @tr("Main" => "Build folders, installers and Trash entries older than {} days (change it in Preferences), and old tool versions (all but the newest 2). Most go to the Trash, so you can restore them; old Trash entries are deleted for good.", root.old-days);
-                            action: @tr("Main" => "Review and clean up..."); action-primary: true;
-                            action-enabled: !root.store-busy && !root.app-busy;
-                            action-clicked => { root.bulk-plan(1); }
+                        HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                text: @tr("Main" => "Clean up {}...", root.size(root.almost-free-mb));
+                                enabled: !root.store-busy && !root.app-busy && root.almost-free-mb > 0;
+                                clicked => { root.bulk-plan(1); }
+                            }
+                        }
+                        LearnMore {
+                            label: @tr("Main" => "What are these?");
+                            text: @tr("Main" => "Build folders, installers and Trash entries older than {} days (change it in Preferences), and old tool versions (all but the newest 2). Most go to the Trash, so you can restore them; old Trash entries are deleted for good.", root.old-days);
                         }
 
                         Section {
                             title: @tr("Main" => "Old build output (target, node_modules, .venv)");
                             tier: 1;
+                            total: root.list-mb(root.old-builds) > 0 ? root.size(root.list-mb(root.old-builds)) : "";
                             sub: @tr("Main" => "Found next to a Cargo.toml, package.json or Python project file and not changed for {} days. They are moved to the Trash and rebuilt by the next build (a .venv by creating it again).", root.old-days);
                             empty: root.old-builds.length == 0 ? @tr("Main" => "Nothing found.") : "";
                             StoreList { items: root.old-builds; calm: true; label: @tr("Main" => "Move to Trash"); can-open: true; open(b) => { root.open-path(b.id); } act(b) => { root.app-precheck(6, 0, b.id, b.size-mb); } }
@@ -2681,6 +2823,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Old Cargo downloads");
                             tier: 1;
+                            total: root.list-mb(root.old-cargo) > 0 ? root.size(root.list-mb(root.old-cargo)) : "";
                             sub: @tr("Main" => "Crates and git sources in ~/.cargo that no build has used for {} days. Cargo downloads or unpacks them again when a project needs them (offline builds fail until then). Clearing is permanent.", root.old-days);
                             empty: root.old-cargo.length == 0 ? @tr("Main" => "Nothing found.") : "";
                             StoreList { items: root.old-cargo; calm: true; label: @tr("Main" => "Clear"); can-open: true; open(c) => { root.open-path(c.path); } act(c) => { root.app-precheck(25, 0, c.id, c.size-mb); } }
@@ -2689,6 +2832,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Old installers in Downloads");
                             tier: 1;
+                            total: root.list-mb(root.installers) > 0 ? root.size(root.list-mb(root.installers)) : "";
                             sub: @tr("Main" => "Installers and archives over 20 MB that have not changed for {} days.", root.old-days);
                             empty: root.installers.length == 0 ? @tr("Main" => "Nothing found.") : "";
                             StoreList { items: root.installers; calm: true; label: @tr("Main" => "Move to Trash"); act(f) => { root.app-precheck(7, 0, f.id, f.size-mb); } }
@@ -2697,6 +2841,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Old tool versions");
                             tier: 1;
+                            total: root.list-mb(root.old-versions) > 0 ? root.size(root.list-mb(root.old-versions)) : "";
                             sub: @tr("Main" => "Versions of a tool. The 2 newest and any Proton or Steam tool a game is set to use are kept; only the others can go to the Trash. Official Proton that Steam still lists is removed in Steam (Library, Tools); a folder Steam no longer lists can go to the Trash.");
                             empty: root.old-versions.length == 0 ? @tr("Main" => "Nothing found.") : "";
                             StoreList {
@@ -2711,6 +2856,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Old Trash entries");
                             tier: 1;
+                            total: root.list-mb(root.old-trash) > 0 ? root.size(root.list-mb(root.old-trash)) : "";
                             sub: @tr("Main" => "Entries of your Trash deleted more than {} days ago. Only the Trash in your home folder is covered. They are deleted for good, so they are removed only by the review above, and only when emptying the Trash is allowed in Preferences.", root.old-days);
                             empty: root.old-trash.length == 0 ? @tr("Main" => "Nothing found.") : "";
                             StoreList { items: root.old-trash; deleted: true; }
@@ -2727,7 +2873,7 @@ export component Main inherits Window {
                             action: root.builds.length > 1 ? @tr("Main" => "Review and clean up...") : "";
                             action-enabled: !root.store-busy && !root.app-busy;
                             action-clicked => { root.bulk-list(6, @tr("Main" => "Recent build output (target, node_modules, .venv)"), root.builds); }
-                            StoreList { items: root.builds; label: @tr("Main" => "Move to Trash"); can-open: true; open(b) => { root.open-path(b.id); } act(b) => { root.app-precheck(6, 0, b.id, b.size-mb); } }
+                            StoreList { items: root.builds; calm: true; label: @tr("Main" => "Move to Trash"); can-open: true; open(b) => { root.open-path(b.id); } act(b) => { root.app-precheck(6, 0, b.id, b.size-mb); } }
                         }
 
                         Section {
@@ -2754,7 +2900,7 @@ export component Main inherits Window {
                                 color: Family.warning;
                                 font-size: Family.body;
                             }
-                            StoreList { items: root.steam-leftovers; label: @tr("Main" => "Move to Trash"); can-open: true; open(v) => { root.open-path(v.path); } act(v) => { root.app-precheck(20, 0, v.path, v.size-mb); } }
+                            StoreList { items: root.steam-leftovers; calm: true; label: @tr("Main" => "Move to Trash"); can-open: true; open(v) => { root.open-path(v.path); } act(v) => { root.app-precheck(20, 0, v.path, v.size-mb); } }
                         }
 
                         Section {
@@ -2772,6 +2918,7 @@ export component Main inherits Window {
                             if root.dup-scanned && !root.dup-busy && root.dups.length == 0 : Empty { text: @tr("Main" => "No duplicate files found."); }
                             StoreList {
                                 items: root.dups;
+                                calm: true;
                                 label: @tr("Main" => "Move to Trash");
                                 act(d) => { root.app-precheck(17, 0, d.id + "\n" + d.path, d.size-mb); }
                             }
@@ -2780,8 +2927,8 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Trash");
                             tier: 2;
-                            total: root.trash-count == 0 ? "" : @tr("Main" => "{} MB", root.trash-mb);
-                            sub: root.trash-count == 0 ? "" : @tr("Main" => "{} items, {} MB. Check them in your file manager first: emptying cannot be undone.", root.trash-count, root.trash-mb);
+                            total: root.trash-count == 0 ? "" : root.size(root.trash-mb);
+                            sub: root.trash-count == 0 ? "" : @tr("Main" => "{} items, {}. Check them in your file manager first: emptying cannot be undone.", root.trash-count, root.size(root.trash-mb));
                             empty: root.trash-count == 0 ? @tr("Main" => "The Trash is empty.") : "";
                             if root.trash-count != 0 && root.allow-empty-trash : HorizontalLayout {
                                 alignment: end;
@@ -2823,7 +2970,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Docker");
                             tier: 2;
-                            total: root.docker-mb == 0 ? "" : @tr("Main" => "{} MB", root.docker-mb);
+                            total: root.docker-mb == 0 ? "" : root.size(root.docker-mb);
                             if root.docker.length == 0 : Text { text: @tr("Main" => "Docker was not found, or you are not allowed to use it."); wrap: word-wrap; color: Family.muted; }
                             if root.docker-since != "" : Text { text: @tr("Main" => "Docker has been running since {}.", root.docker-since); wrap: word-wrap; color: Palette.foreground; font-size: Family.body; }
                             if root.docker.length != 0 : Text {
@@ -2846,13 +2993,13 @@ export component Main inherits Window {
                             title: @tr("Main" => "Settings of removed packages");
                             tier: 2;
                             sub: root.res-list == "" ? "" : @tr("Main" => "The program was removed but its configuration files stayed behind.");
-                            total: root.res-list == "" ? "" : root.res-mb < 1 ? @tr("Main" => "{} KB", Math.round(root.res-mb * 1000)) : @tr("Main" => "{} MB", Math.round(root.res-mb * 10) / 10);
+                            total: root.res-list == "" ? "" : root.size(root.res-mb);
                             empty: root.res-list == "" ? @tr("Main" => "Nothing to remove.") : "";
                             if root.res-list != "" : Text { text: root.res-list; wrap: word-wrap; color: Family.muted; font-size: Family.body; }
                             if root.res-list != "" : HorizontalLayout {
                                 alignment: end;
                                 DangerButton {
-                                    text: root.res-mb < 1 ? @tr("Main" => "Remove ({} KB)", Math.round(root.res-mb * 1000)) : @tr("Main" => "Remove ({} MB)", Math.round(root.res-mb * 10) / 10);
+                                    text: @tr("Main" => "Remove ({})", root.size(root.res-mb));
                                     enabled: !root.app-busy;
                                     clicked => { root.app-precheck(4, 0, "apt-purge-configs", 0); }
                                 }
@@ -2862,7 +3009,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Old kernels");
                             tier: 2;
-                            total: root.kernels-mb == 0 ? "" : @tr("Main" => "{} MB", root.kernels-mb);
+                            total: root.kernels-mb == 0 ? "" : root.size(root.kernels-mb);
                             sub: @tr("Main" => "The kernel you are running and the newest one are always kept, so you can always boot. Only the others can be removed.");
                             for k in root.kernels : HorizontalLayout {
                                 padding-left: 12px;
@@ -2870,20 +3017,20 @@ export component Main inherits Window {
                                 spacing: 10px;
                                 height: 34px;
                                 Text { text: k.version; color: Palette.foreground; font-weight: Family.section-weight; vertical-alignment: center; horizontal-stretch: 1; }
-                                Text { text: @tr("Main" => "{} MB", k.size-mb); width: 80px; color: Family.muted; font-size: Family.body; horizontal-alignment: right; vertical-alignment: center; }
+                                Text { text: root.size(k.size-mb); width: 80px; color: Family.muted; font-size: Family.body; horizontal-alignment: right; vertical-alignment: center; }
                                 if k.keep : VerticalLayout {
                                     alignment: center;
                                     width: 170px;
                                     Chip { text: k.running ? @tr("Main" => "Running now, kept") : @tr("Main" => "Newest or fallback, kept"); tone: Family.success; }
                                 }
-                                if !k.keep : VerticalLayout { alignment: center; width: 170px; HorizontalLayout { alignment: end; DangerButton { text: @tr("Main" => "Remove"); enabled: !root.app-busy; clicked => { root.app-precheck(5, 0, k.version, k.size-mb); } } } }
+                                if !k.keep : VerticalLayout { alignment: center; width: 170px; HorizontalLayout { alignment: end; DangerButton { calm: true; text: @tr("Main" => "Remove"); enabled: !root.app-busy; clicked => { root.app-precheck(5, 0, k.version, k.size-mb); } } } }
                             }
                         }
 
                         Section {
                             title: @tr("Main" => "Data of uninstalled Flatpaks");
                             tier: 2;
-                            total: root.leftovers-mb == 0 ? "" : @tr("Main" => "{} MB", root.leftovers-mb);
+                            total: root.leftovers-mb == 0 ? "" : root.size(root.leftovers-mb);
                             empty: root.leftovers.length == 0 ? @tr("Main" => "Nothing to remove.") : "";
                             action: root.leftovers.length > 1 ? @tr("Main" => "Review and clean up...") : "";
                             action-enabled: !root.app-busy;
@@ -2898,7 +3045,7 @@ export component Main inherits Window {
                         Section {
                             title: @tr("Main" => "Settings of apps that look uninstalled");
                             tier: 2;
-                            total: root.home-data-mb == 0 ? "" : @tr("Main" => "{} MB", root.home-data-mb);
+                            total: root.home-data-mb == 0 ? "" : root.size(root.home-data-mb);
                             collapsible: root.home-data.length != 0;
                             empty: root.home-data.length == 0 ? @tr("Main" => "Nothing to remove.") : "";
                             Text {
@@ -2930,7 +3077,7 @@ export component Main inherits Window {
                                     TextInput { read-only: true; selection-background-color: Palette.selection-background; selection-foreground-color: Palette.selection-foreground; text: @tr("Main" => "The program is not installed: {}", s.path); color: Family.muted; font-size: Family.body; }
                                 }
                                 VerticalLayout { alignment: center; IconButton { source: @image-url("icons/folder.svg"); label: @tr("Main" => "Open folder"); clicked => { root.open-autostart(s.id); } } }
-                                VerticalLayout { alignment: center; DangerButton { text: @tr("Main" => "Move to Trash"); enabled: !root.app-busy; clicked => { root.app-precheck(14, 1, s.id, 0); } } }
+                                VerticalLayout { alignment: center; DangerButton { calm: true; text: @tr("Main" => "Move to Trash"); enabled: !root.app-busy; clicked => { root.app-precheck(14, 1, s.id, 0); } } }
                             }
                         }
                         }
@@ -2993,7 +3140,6 @@ export component Main inherits Window {
                             sub: @tr("Main" => "Without the administrator password some checks see less: programs and ports of other users, firewall rules, disk health and Timeshift snapshots. One password prompt runs them all; the app stays under your account.");
                             action: root.admin-state == 1 ? @tr("Main" => "Working...") : @tr("Main" => "Run admin checks");
                             action-enabled: root.admin-state != 1;
-                            action-primary: true;
                             action-clicked => { root.admin-run(); }
                             action2: @tr("Main" => "Hide");
                             action2-clicked => { root.admin-hidden = true; }
@@ -3003,11 +3149,11 @@ export component Main inherits Window {
                         // Four cards of the same size, two per line. Placed by hand: stretch factors leave cards uneven
                         // when their content differs, and min/max-width from parent.width is a binding loop in a ScrollView.
                         Rectangle {
-                            height: 92px;
+                            height: 108px;
                             Rectangle {
                                 x: 0px;
                                 width: (parent.width - 10px) / 2;
-                                height: 92px;
+                                height: 108px;
                             Section {
                                 width: parent.width;
                                 height: parent.height;
@@ -3024,7 +3170,7 @@ export component Main inherits Window {
                             Rectangle {
                                 x: (parent.width + 10px) / 2;
                                 width: (parent.width - 10px) / 2;
-                                height: 92px;
+                                height: 108px;
                             Section {
                                 width: parent.width;
                                 height: parent.height;
@@ -3040,11 +3186,11 @@ export component Main inherits Window {
                             }
                         }
                         Rectangle {
-                            height: 92px;
+                            height: 108px;
                             Rectangle {
                                 x: 0px;
                                 width: (parent.width - 10px) / 2;
-                                height: 92px;
+                                height: 108px;
                             Section {
                                 width: parent.width;
                                 height: parent.height;
@@ -3061,7 +3207,7 @@ export component Main inherits Window {
                             Rectangle {
                                 x: (parent.width + 10px) / 2;
                                 width: (parent.width - 10px) / 2;
-                                height: 92px;
+                                height: 108px;
                             Section {
                                 width: parent.width;
                                 height: parent.height;
@@ -3072,8 +3218,8 @@ export component Main inherits Window {
                                 status: true;
                                 // The boot time is read when the scan finishes; 0 means it has not been.
                                 dot: Theme.level-color(root.speed-level);
-                                Text { text: root.boot-total > 0 ? @tr("Main" => "{} s", root.boot-total) : "–"; font-size: 18px; font-weight: Family.section-weight; color: root.boot-total > 0 ? Palette.foreground : Theme.muted; wrap: word-wrap; }
-                                Text { text: @tr("Main" => "last boot"); color: Family.muted; font-size: Family.body; }
+                                Text { text: root.boot-total > 0 ? @tr("Main" => "{} s", root.boot-total) : @tr("Main" => "Not checked yet"); font-size: 18px; font-weight: Family.section-weight; color: root.boot-total > 0 ? Palette.foreground : Theme.muted; wrap: word-wrap; }
+                                Text { text: root.boot-total > 0 ? @tr("Main" => "last boot") : ""; color: Family.muted; font-size: Family.body; }
                             }
                             }
                         }
@@ -3084,7 +3230,7 @@ export component Main inherits Window {
                             badge: root.perf-level == 0 ? "" : root.perf-level == 1 ? @tr("Main" => "Fine") : root.perf-level == 2 ? @tr("Main" => "Worth a look") : @tr("Main" => "Problem");
                             badge-tone: Theme.level-color(root.perf-level);
                             Text {
-                                text: root.perf-level == 0 ? "" : root.perf-cause == 1 ? @tr("Main" => "Short of memory.") : root.perf-cause == 2 ? @tr("Main" => "The processor is busy.") : root.perf-cause == 3 ? @tr("Main" => "The disk is slow to respond.") : @tr("Main" => "Running smoothly.");
+                                text: root.perf-level == 0 ? @tr("Main" => "Not checked yet") : root.perf-cause == 1 ? @tr("Main" => "Short of memory.") : root.perf-cause == 2 ? @tr("Main" => "The processor is busy.") : root.perf-cause == 3 ? @tr("Main" => "The disk is slow to respond.") : @tr("Main" => "Running smoothly.");
                                 font-size: Family.title;
                                 wrap: word-wrap;
                                 color: root.perf-level == 0 ? Theme.muted : Palette.foreground;
@@ -3108,6 +3254,13 @@ export component Main inherits Window {
                                 }
                                 if root.perf-apps.length == 0 : Text { text: @tr("Main" => "Nothing is using much right now."); color: Family.muted; wrap: word-wrap; }
                                 // A table: name, CPU share (with a bar) and memory, numbers right-aligned so they compare.
+                                // Captions: the same spacing and widths as the rows (CPU spans the bar and the %).
+                                if root.perf-apps.length != 0 : HorizontalLayout {
+                                    spacing: 12px;
+                                    Text { text: @tr("Main" => "Program"); color: Family.muted; font-size: Family.caption; horizontal-stretch: 1; }
+                                    Text { text: @tr("Main" => "CPU"); width: 146px; color: Family.muted; font-size: Family.caption; horizontal-alignment: right; }
+                                    Text { text: @tr("Main" => "Memory"); width: 72px; color: Family.muted; font-size: Family.caption; horizontal-alignment: right; }
+                                }
                                 for a in root.perf-apps : VerticalLayout {
                                     Rectangle { height: 1px; background: Family.hairline; }
                                     HorizontalLayout {
@@ -3164,7 +3317,8 @@ export component Main inherits Window {
                             for d in root.disks : HorizontalLayout {
                                 spacing: 10px;
                                 height: 26px;
-                                Text { text: d.model != "" ? d.model : d.name; color: Palette.foreground; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                // Size and device name tell identical disks apart, as on Disk health.
+                                Text { text: @tr("Main" => "{} ({}, {})", d.model != "" ? d.model : d.name, d.size, d.name); color: Palette.foreground; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                                 VerticalLayout {
                                     alignment: center;
                                     Chip {
@@ -3180,7 +3334,7 @@ export component Main inherits Window {
                             title: @tr("Main" => "Security");
                             icon: @image-url("icons/lock.svg");
                             sub: @tr("Main" => "Worst first.");
-                            total: "\{root.findings.length}";
+                            total: "\{root.sec-total}";
                             if root.security-busy && root.findings.length == 0 : Text { text: @tr("Main" => "Working..."); color: Family.muted; }
                             if !root.security-busy && root.findings.length == 0 : Empty { text: @tr("Main" => "Nothing visible looks wrong. That is not a guarantee that the system is clean."); }
                             for f in root.top-findings : HorizontalLayout {
@@ -3196,6 +3350,8 @@ export component Main inherits Window {
                                 }
                                 Text { text: Tr.finding-line(f.code, f.subject, f.extra, f.n); color: Palette.foreground; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                             }
+                            // The card is the link; this says there is more behind it.
+                            if root.sec-total > root.top-findings.length : Text { text: @tr("Main" => "Show all {}", root.sec-total); color: Family.info; font-size: Family.body; }
                         }
                     }
                 }
@@ -3284,7 +3440,7 @@ export component Main inherits Window {
                     TextInput { read-only: true; selection-background-color: Palette.selection-background; selection-foreground-color: Palette.selection-foreground; text: @tr("Main" => "System"); font-size: Family.page-title; font-weight: Family.page-weight; color: Palette.foreground; vertical-alignment: center; }
                     if root.sys-busy : TextInput { read-only: true; selection-background-color: Palette.selection-background; selection-foreground-color: Palette.selection-foreground; text: @tr("Main" => "Working..."); color: Family.muted; vertical-alignment: center; }
                     Rectangle { }
-                    Button { text: @tr("Main" => "Copy all"); enabled: !root.sys-busy; clicked => { copy-box.select-all(); copy-box.copy(); } }
+                    Button { text: @tr("Main" => "Copy all"); icon: @image-url("icons/copy.svg"); colorize-icon: true; enabled: !root.sys-busy; clicked => { copy-box.select-all(); copy-box.copy(); } }
                     Button { text: @tr("Main" => "Scan again"); icon: @image-url("icons/refresh.svg"); colorize-icon: true; enabled: !root.sys-busy; clicked => { root.sys-rescan(); } }
                 }
                 ScrollView {
@@ -3313,15 +3469,40 @@ export component Main inherits Window {
 
             if root.page == 5 : VerticalLayout {
                 spacing: 12px;
-                Text { text: @tr("Main" => "History"); font-size: Family.page-title; font-weight: Family.page-weight; color: Palette.foreground; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: @tr("Main" => "History"); font-size: Family.page-title; font-weight: Family.page-weight; color: Palette.foreground; vertical-alignment: center; }
+                    Rectangle { }
+                    if root.history.length > 0 : Button { text: @tr("Main" => "Copy all"); icon: @image-url("icons/copy.svg"); colorize-icon: true; clicked => { copy-box.select-all(); copy-box.copy(); } }
+                }
                 if root.history.length == 0 : Text { text: @tr("Main" => "Nothing has been changed yet."); color: Family.muted; }
                 ScrollView {
                     VerticalLayout {
                         // Without this, few rows stretch to fill the window.
                         alignment: start;
-                        spacing: 6px;
-                        // One text for the whole log, so it selects and copies in one go.
-                        TextInput { read-only: true; selection-background-color: Palette.selection-background; selection-foreground-color: Palette.selection-foreground; text: root.history-text; wrap: word-wrap; color: Palette.foreground; font-size: Family.body; }
+                        for h[i] in root.history : VerticalLayout {
+                            if i == 0 || root.history[i - 1].day != h.day : VerticalLayout {
+                                padding-top: i == 0 ? 0px : 10px;
+                                padding-bottom: 4px;
+                                Text { text: h.day; color: Family.muted; font-size: Family.body; font-weight: Family.section-weight; }
+                            }
+                            HorizontalLayout {
+                                height: 28px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Icon {
+                                        source: h.kind == 0 ? @image-url("icons/power.svg") : h.kind == 1 ? @image-url("icons/refresh.svg")
+                                            : h.kind == 2 ? @image-url("icons/gauge.svg") : h.kind == 3 ? @image-url("icons/trash.svg") : @image-url("icons/timer.svg");
+                                        width: 16px;
+                                        height: 16px;
+                                    }
+                                }
+                                Text { text: h.time; width: 48px; color: Family.muted; font-size: Family.body; vertical-alignment: center; }
+                                Text { text: Tr.history-kind(h.kind); width: 130px; color: Palette.foreground; font-size: Family.body; vertical-alignment: center; overflow: elide; }
+                                Text { text: h.name; color: Palette.foreground; font-size: Family.body; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                            }
+                        }
                     }
                 }
             }
@@ -3349,6 +3530,8 @@ export component Main inherits Window {
                     wrap: word-wrap;
                     color: Palette.foreground;
                 }
+                // The row's switch opens this without the expanded row, so the warning is repeated here.
+                if root.pending.essential && root.pending.state == 0 : Text { text: @tr("Main" => "Part of the desktop. Disabling it may break your session."); wrap: word-wrap; color: Family.danger; }
                 TextInput {
                     read-only: true;
                     selection-background-color: Palette.selection-background; selection-foreground-color: Palette.selection-foreground;
@@ -3358,7 +3541,7 @@ export component Main inherits Window {
                 }
                 Text { text: @tr("Main" => "Runs as your user. No password needed."); wrap: word-wrap; color: Family.muted; }
                 Text {
-                    text: root.pending.state == 0 ? @tr("Main" => "Undo: press Enable on this row.") : @tr("Main" => "Undo: press Disable at startup on this row.");
+                    text: @tr("Main" => "Undo: use the switch on this row.");
                     wrap: word-wrap;
                     color: Family.muted;
                 }
@@ -3368,7 +3551,6 @@ export component Main inherits Window {
                     Button { text: @tr("Main" => "Cancel"); clicked => { root.confirming = false; } }
                     Button {
                         text: root.pending.state == 0 ? @tr("Main" => "Disable") : @tr("Main" => "Enable");
-                        primary: true;
                         clicked => {
                             root.confirming = false;
                             root.apply(root.pending.file, root.pending.name, root.pending.state);
@@ -3420,7 +3602,6 @@ export component Main inherits Window {
                     Button { text: @tr("Main" => "Cancel"); clicked => { root.svc-confirming = false; } }
                     Button {
                         text: !root.svc-pending.enabled ? @tr("Main" => "Enable") : root.svc-now ? @tr("Main" => "Disable") : @tr("Main" => "Disable only");
-                        primary: true;
                         clicked => {
                             root.svc-confirming = false;
                             root.svc-apply(root.svc-pending.unit, !root.svc-pending.enabled, root.svc-now);
@@ -3445,7 +3626,7 @@ export component Main inherits Window {
                 padding: 16px;
                 spacing: 12px;
                 Text {
-                    text: root.app-action == 0 ? (root.app-source == 2 ? @tr("Main" => "Move to the Trash: {}", root.app-id) : @tr("Main" => "Uninstall: {}", root.app-id))
+                    text: root.app-action == 0 ? (root.app-source == 2 ? @tr("Main" => "Move {} to the Trash?", root.app-name) : @tr("Main" => "Uninstall {}?", root.app-name))
                         : root.app-action == 1 ? @tr("Main" => "Move the leftover data of {} to the Trash", root.app-id)
                         : root.app-action == 2 ? @tr("Main" => "Remove unused Flatpak runtimes")
                         : root.app-action == 3 ? @tr("Main" => "Remove packages nothing needs")
@@ -3475,13 +3656,9 @@ export component Main inherits Window {
                     color: Palette.foreground;
                 }
                 // A purge can name a hundred packages: the two lists scroll, so the buttons stay in the window.
-                ScrollView {
-                    height: Math.min(root.height * 0.3, app-cmd-box.preferred-height);
-                    app-cmd-box := VerticalLayout { TextInput { read-only: true; selection-background-color: Palette.selection-background; selection-foreground-color: Palette.selection-foreground; text: root.app-cmd; wrap: word-wrap; font-size: Family.body; color: Palette.foreground; } }
-                }
-                if root.app-action != 12 && root.app-action != 14 && root.app-action != 19 : Text { text: root.app-freed < 1 ? @tr("Main" => "Frees about {} KB.", Math.round(root.app-freed * 1000)) : @tr("Main" => "Frees about {} MB.", Math.round(root.app-freed * 10) / 10); wrap: word-wrap; color: Palette.foreground; font-weight: Family.section-weight; }
+                if root.app-action != 12 && root.app-action != 14 && root.app-action != 19 : Text { text: @tr("Main" => "Frees about {}.", root.size(root.app-freed)); wrap: word-wrap; color: Palette.foreground; font-weight: Family.section-weight; }
                 if (root.app-action == 0 && root.app-source == 0) || (root.app-action >= 3 && root.app-action < 6) || root.app-action == 10 || root.app-action == 19 || root.app-action == 22 || root.app-action == 30 : Text { text: @tr("Main" => "Needs your administrator password."); wrap: word-wrap; color: Family.muted; }
-                if root.app-note != "" : ScrollView {
+                if root.app-note != "" : DialogScroll {
                     height: Math.min(root.height * 0.2, app-note-box.preferred-height);
                     app-note-box := VerticalLayout { Text { text: root.app-note; wrap: word-wrap; color: Family.warning; } }
                 }
@@ -3512,13 +3689,18 @@ export component Main inherits Window {
                     wrap: word-wrap;
                     color: Family.muted;
                 }
+                // The exact command last: what you lose and gain comes first.
+                DialogScroll {
+                    height: Math.min(root.height * 0.3, app-cmd-box.preferred-height);
+                    app-cmd-box := VerticalLayout { TextInput { read-only: true; selection-background-color: Palette.selection-background; selection-foreground-color: Palette.selection-foreground; text: root.app-cmd; wrap: word-wrap; font-size: Family.caption; color: Family.muted; } }
+                }
                 HorizontalLayout {
                     alignment: end;
                     spacing: 8px;
                     Button { text: @tr("Main" => "Cancel"); clicked => { root.app-confirming = false; } }
-                    Button {
+                    DangerButton {
                         text: root.app-action == 0 && root.app-source != 2 ? @tr("Main" => "Uninstall") : @tr("Main" => "Remove");
-                        primary: true;
+                        calm: !Theme.permanent(root.app-action);
                         clicked => {
                             root.app-confirming = false;
                             root.app-apply(root.app-action, root.app-source, root.app-id);
@@ -3580,24 +3762,24 @@ export component Main inherits Window {
                     }
                     TouchArea { mouse-cursor: pointer; clicked => { root.bulk-all(root.bulk-count != root.bulk.length); } }
                 }
-                ScrollView {
+                DialogScroll {
                     height: Math.min(root.height * 0.2, root.bulk.length * 32px);
                     VerticalLayout {
                         for r[i] in root.bulk : HorizontalLayout {
                             height: 32px;
                             spacing: 10px;
                             CheckBox { text: root.bulk-title != "" ? r.name : root.bulk-label(r.action, r.name); checked: r.on; toggled => { root.bulk-toggle(i); } horizontal-stretch: 1; min-width: 0px; }
-                            Text { text: @tr("Main" => "{} MB", r.size-mb); width: 80px; color: Family.muted; font-size: Family.body; horizontal-alignment: right; vertical-alignment: center; }
+                            Text { text: root.size(r.size-mb); width: 80px; color: Family.muted; font-size: Family.body; horizontal-alignment: right; vertical-alignment: center; }
                         }
                     }
                 }
                 Text {
-                    text: @tr("Main" => "Frees about {} MB ({} items).", Math.round(root.bulk-mb * 10) / 10, root.bulk-count);
+                    text: @tr("Main" => "Frees about {} ({} items).", root.size(root.bulk-mb), root.bulk-count);
                     wrap: word-wrap;
                     color: Palette.foreground;
                     font-weight: Family.section-weight;
                 }
-                if root.bulk-detail != "" : ScrollView {
+                if root.bulk-detail != "" : DialogScroll {
                     height: Math.min(root.height * 0.12, detail-box.preferred-height);
                     detail-box := VerticalLayout { TextInput { read-only: true; selection-background-color: Palette.selection-background; selection-foreground-color: Palette.selection-foreground; text: root.bulk-detail; wrap: word-wrap; font-size: Family.body; color: Palette.foreground; } }
                 }
@@ -3607,7 +3789,7 @@ export component Main inherits Window {
                     alignment: start;
                     Button { text: root.bulk-cmds-open ? @tr("Main" => "Hide commands") : @tr("Main" => "Show commands"); clicked => { root.bulk-cmds-open = !root.bulk-cmds-open; } }
                 }
-                if root.bulk-cmds-open : ScrollView {
+                if root.bulk-cmds-open : DialogScroll {
                     height: Math.min(root.height * 0.16, cmds-box.preferred-height);
                     cmds-box := VerticalLayout { TextInput { read-only: true; selection-background-color: Palette.selection-background; selection-foreground-color: Palette.selection-foreground; text: root.bulk-cmds; wrap: word-wrap; font-size: Family.body; color: Palette.foreground; } }
                 }
@@ -3615,9 +3797,10 @@ export component Main inherits Window {
                     alignment: end;
                     spacing: 8px;
                     Button { text: @tr("Main" => "Cancel"); clicked => { root.bulk-confirming = false; root.bulk-cmds-open = false; } }
-                    Button {
+                    DangerButton {
                         text: @tr("Main" => "Clean up");
-                        primary: true;
+                        // A tier's review (-1) mixes actions, usually with permanent deletes, so it stays red.
+                        calm: root.bulk-action >= 0 && !Theme.permanent(root.bulk-action);
                         enabled: root.bulk-count > 0;
                         clicked => {
                             root.bulk-cmds-open = false;
@@ -3665,7 +3848,6 @@ export component Main inherits Window {
                     Button { text: @tr("Main" => "Cancel"); clicked => { root.boot-confirming = false; } }
                     Button {
                         text: root.boot-action == 0 ? @tr("Main" => "Change") : @tr("Main" => "Restore");
-                        primary: true;
                         clicked => {
                             root.boot-confirming = false;
                             root.boot-apply(root.boot-action, root.boot-secs);
@@ -3730,7 +3912,7 @@ export component Main inherits Window {
                     spacing: Family.gap-m;
                     Button { text: @tr("Main" => "About"); clicked => { root.menu-open = false; root.about-open = true; root.prefs-closed(); } }
                     Rectangle { horizontal-stretch: 1; }
-                    Button { text: @tr("Main" => "Close"); primary: true; clicked => { root.menu-open = false; root.prefs-closed(); } }
+                    Button { text: @tr("Main" => "Close"); clicked => { root.menu-open = false; root.prefs-closed(); } }
                 }
             }
         }

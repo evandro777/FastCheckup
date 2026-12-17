@@ -18,6 +18,8 @@ export struct Row {
 
 // `kind`: 0 disabled, 1 restored, 2 changed, 3 removed, 4 delay changed.
 export struct HistoryRow {
+    // Local date and time of day, "2026-12-16" and "14:05".
+    day: string,
     time: string,
     kind: int,
     name: string,
@@ -226,7 +228,8 @@ export struct Link {
     at: float,
     took: float,
     frac: float,
-    optional: bool,
+    // A `.service` unit: it is on the Services page, so the row opens it there.
+    service: bool,
     slowest: bool,
     mount: bool,
 }

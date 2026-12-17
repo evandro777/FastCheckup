@@ -137,7 +137,8 @@ pub fn apply(ui: &Main, m: usize) {
         ..Row::default()
     }));
     let history = model(m, |i| HistoryRow {
-        time: "2026-10-28 14:05".into(),
+        day: if i < 2 { "2026-10-28" } else { "2026-10-27" }.into(),
+        time: "14:05".into(),
         kind: (i % 5) as i32,
         name: app(i).into(),
     });
@@ -146,7 +147,7 @@ pub fn apply(ui: &Main, m: usize) {
             .map(|i| {
                 let h = history.row_data(i).unwrap();
                 ui.global::<Tr>()
-                    .invoke_history_line(h.time, h.kind, h.name)
+                    .invoke_history_line(h.day, h.time, h.kind, h.name)
                     .to_string()
             })
             .collect::<Vec<_>>()
@@ -222,7 +223,7 @@ pub fn apply(ui: &Main, m: usize) {
         at: 2.0 + i as f32,
         took: if i == 3 { 12.5 } else { 0.25 * (i + 1) as f32 },
         frac: if i == 3 { 1.0 } else { 0.02 * (i + 1) as f32 },
-        optional: i % 2 == 0,
+        service: i % 3 != 2,
         slowest: i == 3,
         mount: i % 3 == 2,
     }));
@@ -356,6 +357,7 @@ pub fn apply(ui: &Main, m: usize) {
         reclaim: "800MB (66%)".into(),
     }));
     ui.set_docker_mb([0.0, 1600.0, 1600.0][m]);
+    ui.set_docker_builder_mb([0.0, 800.0, 800.0][m]);
     ui.set_docker_since(if m == 0 { "" } else { "2026-12-10 11:34" }.into());
     ui.set_docker_cache(if m == 0 { "" } else { "2026-11-02" }.into());
     ui.set_docker_groups(docker_groups(m));
@@ -849,6 +851,7 @@ pub fn state(ui: &Main, page: i32, state: &str) {
             ui.set_security_busy(true);
         }
         (7 | 13, "bottom") => ui.set_scroll_bottom(true),
+        (10, "disks") => ui.set_all_disks(true),
         (10, "group1") => ui.set_store_group(1),
         (10, "group2") => ui.set_store_group(2),
         (10, "group3") => ui.set_store_group(3),
@@ -862,7 +865,7 @@ pub fn state(ui: &Main, page: i32, state: &str) {
         (10, "dumps") => ui.set_space_scroll(match ui.get_coredump_count() {
             0 => 300.0,
             1 => 620.0,
-            _ => 900.0,
+            _ => 1330.0,
         }),
         // A confirm dialog with far more text than fits: the buttons must stay visible.
         (10, "longconfirm") => {
@@ -921,6 +924,7 @@ pub fn state(ui: &Main, page: i32, state: &str) {
             ui.set_store_group(2);
             ui.set_bulk_title(format!("Docker: {}", g.name).into());
             ui.set_bulk_tier(2);
+            ui.set_bulk_action(28);
             ui.set_bulk(ModelRc::new(VecModel::from(rows)));
             show_bulk(ui);
             ui.set_bulk_confirming(true);
@@ -934,7 +938,7 @@ pub fn state(ui: &Main, page: i32, state: &str) {
         // Must analyze scrolled down to the Timeshift snapshots.
         (10, "snaps") => {
             ui.set_store_group(2);
-            ui.set_space_scroll(1600.0);
+            ui.set_space_scroll(1280.0);
         }
         // The bulk dialog of a tier, with enough rows to need the scroll cap; the first row is unticked.
         (10, "bulk0" | "bulk1") => {
@@ -1046,6 +1050,7 @@ pub fn state(ui: &Main, page: i32, state: &str) {
             ui.set_store_group(2);
             ui.set_bulk_title("Steam leftovers of uninstalled games".into());
             ui.set_bulk_tier(2);
+            ui.set_bulk_action(20);
             ui.set_bulk(ModelRc::new(VecModel::from(rows)));
             show_bulk(ui);
             ui.set_bulk_confirming(true);
@@ -1060,6 +1065,7 @@ pub fn state(ui: &Main, page: i32, state: &str) {
             ui.set_app_action(0);
             ui.set_app_source(0);
             ui.set_app_id("app-0".into());
+            ui.set_app_name("Firefox".into());
             ui.set_app_cmd("pkexec apt-get remove app-0".into());
             ui.set_app_freed(120.0);
             ui.set_app_confirming(true);
