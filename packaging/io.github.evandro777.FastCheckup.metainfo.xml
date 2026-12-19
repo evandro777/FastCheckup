@@ -44,6 +44,17 @@
     <launchable type="desktop-id">io.github.evandro777.FastCheckup.desktop</launchable>
     <content_rating type="oars-1.1"/>
     <releases>
+        <release version="0.2.0" date="2026-12-19">
+            <description>
+                <p>Clean up several items at once, with a review dialog before anything is removed.</p>
+                <ul>
+                    <li>Safe and Almost safe tabs get a "Clean up" dialog; Docker is grouped by project</li>
+                    <li>New clean-ups: browser, Flatpak app and Cargo caches, Python caches, old logs, crash dumps, kernel leftovers, Steam leftovers</li>
+                    <li>Quieter controls, clearer sizes, local-time history, honest "checking" states</li>
+                    <li>Fixes for Trash handling in Flatpak and one disk row per device</li>
+                </ul>
+            </description>
+        </release>
         <release version="0.1.0" date="2026-11-22">
             <description>
                 <p>First release.</p>
