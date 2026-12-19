@@ -99,21 +99,32 @@ pub fn clear(home: &Path, id: &str) -> io::Result<()> {
     empty_dirs(&dirs)
 }
 
+/// Removes a file, link or folder (never following links).
+pub(super) fn remove_any(p: &Path) -> io::Result<()> {
+    if real_dir(p) {
+        fs::remove_dir_all(p)
+    } else {
+        fs::remove_file(p)
+    }
+}
+
 /// Removes what is inside each folder and keeps the folders. Links are removed, never followed. Keeps going after a
-/// failure and returns the first one.
+/// failure (also a folder that cannot be read) and returns the first one.
 pub(super) fn empty_dirs(dirs: &[std::path::PathBuf]) -> io::Result<()> {
     let mut first = Ok(());
     for dir in dirs {
-        for e in fs::read_dir(dir)?.flatten() {
-            let p = e.path();
-            let done = if real_dir(&p) {
-                fs::remove_dir_all(&p)
-            } else {
-                fs::remove_file(&p)
-            };
-            if first.is_ok() {
-                first = done;
+        let done = fs::read_dir(dir).and_then(|entries| {
+            let mut result = Ok(());
+            for e in entries.flatten() {
+                let r = remove_any(&e.path());
+                if result.is_ok() {
+                    result = r;
+                }
             }
+            result
+        });
+        if first.is_ok() {
+            first = done;
         }
     }
     first

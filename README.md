@@ -28,7 +28,7 @@ _Screenshots use sample data._
 - **Safety**: **Disk health**: failing disks, failed mounts and SMART on request. **Security**: open ports, odd programs, things that start by themselves, risky browser add-ons and weak spots in the network you are on (open or WEP Wi-Fi, proxies, extra root certificates, SSH passwords, `/etc/hosts` redirects, one hardware address answering for several addresses, Samba/NFS shares open to everyone), each with a "checked, fine" line when it is clean. A button scans your local network for devices and risky open ports (built in, or with nmap when installed); it never runs by itself, and it refuses while the default route is a VPN or tunnel (that network is not yours to scan). If the kernel log cannot be read in time, Disk health says so instead of reporting no errors. Each device shows a name (DNS, mDNS, NetBIOS), a guess of what it is, its maker and model when known, and its open ports with the risky ones highlighted. Report only.
 - **Apps**: Installed Debian, Flatpak and AppImage apps with size and "last data activity"; uninstall one. Launchers no package owns (e.g. Cisco Secure Client) are listed as "Other", report only.
 - **System**: What this computer is: hardware, drivers and whether graphics acceleration works. Copy it all as text.
-- **History**: Every change you made.
+- **History**: Every change you made, with the time and where it happened (startup, service, boot or app).
 
 ## How it behaves
 
@@ -36,6 +36,8 @@ _Screenshots use sample data._
 - **Reversible where possible:** files go to the Trash, services are disabled (not removed), startup entries get an override instead of an edit, and the GRUB change keeps a backup.
 - **Honest wording:** it says "last data activity", never "unused", and "nothing visible looks wrong", never "your system is clean".
 - **Essential system software** is marked as such and protected.
+- **Waiting is not "all clear":** before a scan has a result, a page shows a dash or "Checking your system...", never a green "Nothing found". If the administrator password is refused, the Overview says the admin checks did not run and how to try again.
+- **Keyboard:** every control can be reached with Tab; the focus ring is a neutral outline, and Left/Right move between the Space tabs and filter segments.
 - **Private and light:** no network calls, no telemetry, about 27 MB of memory.
 - **`fastcheckup --tab-system`** opens on System and skips the scans of the other pages until you open one (for shortcuts to system info). If the app is already open it switches to System.
 

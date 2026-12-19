@@ -140,6 +140,7 @@ pub fn apply(ui: &Main, m: usize) {
         day: if i < 2 { "2026-10-28" } else { "2026-10-27" }.into(),
         time: "14:05".into(),
         kind: (i % 5) as i32,
+        area: (i % 4) as i32,
         name: app(i).into(),
     });
     ui.set_history_text(
@@ -472,12 +473,12 @@ pub fn apply(ui: &Main, m: usize) {
     ui.set_disks(fixed([0, 1, 3][m], |i| Disk {
         name: format!("sd{}", (b'a' + i as u8) as char).into(),
         model: "SAMSUNG HD103SJ".into(),
-        size: "931,5G".into(),
+        size: "931.5 GB".into(),
         kind: (i % 4) as i32,
         info: text(m, |p| format!("Data{p} (465G) is mounted at /media/user/Data{p}.")),
         parts: [0, 1, 4][m],
         problems: if i == 0 && m == 2 {
-            "Files_HD (931,5G) failed to mount at /media/Files_HD. Do not make it mount automatically; check the disk first.\nsda failed to read or write data 13 times. System message: Medium Error".into()
+            "Files_HD (931.5 GB) failed to mount at /media/Files_HD. Do not make it mount automatically; check the disk first.\nsda failed to read or write data 13 times. System message: Medium Error".into()
         } else {
             "".into()
         },
@@ -755,7 +756,7 @@ fn sys(m: usize) -> sysinfo::Info {
         disks: (0..n)
             .map(|i| DiskLine {
                 model: format!("Samsung SSD 980 PRO 1TB {i}"),
-                size: "931.5G".into(),
+                size: "931.5 GB".into(),
                 tran: if i == 1 { String::new() } else { "nvme".into() },
             })
             .collect(),
@@ -805,6 +806,8 @@ pub fn state(ui: &Main, page: i32, state: &str) {
     match (page, state) {
         (_, "menu") => ui.set_menu_open(true),
         (_, "sandboxed") => ui.set_sandboxed(true),
+        // With `empty`: a scan that finished and found nothing (plain `empty` is "not scanned yet").
+        (10, "scanned") => ui.set_store_scanned(true),
         (_, "admin-error") => {
             ui.set_admin_error("administrator password was not given".into());
             ui.set_admin_state(3);

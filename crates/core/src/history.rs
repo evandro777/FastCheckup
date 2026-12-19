@@ -17,6 +17,10 @@ use crate::{
 /// Newest records kept; the History page shows these.
 const MAX_RECORDS: usize = 1000;
 
+/// Held while a record is appended and while the log is read and cut, so a line appended by a bulk-run thread cannot
+/// fall between the cut's read and its rename.
+static LOG: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 pub enum Kind {
     Disabled,
@@ -99,6 +103,7 @@ fn history_path() -> PathBuf {
 
 /// The log is private like the other files (0700 folder, 0600 file), also for a file made by an older version.
 fn append_to(path: &Path, record: &Record) -> io::Result<()> {
+    let _guard = LOG.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(dir) = path.parent() {
         create_private_dir(dir)?;
     }
@@ -115,6 +120,7 @@ pub fn read() -> Vec<Record> {
 /// A log that has grown past twice `MAX_RECORDS` lines is cut to the newest `MAX_RECORDS` (the slack means the file is
 /// rewritten once per `MAX_RECORDS` actions, not on every read).
 fn read_from(path: &Path) -> Vec<Record> {
+    let _guard = LOG.lock().unwrap_or_else(|e| e.into_inner());
     let text = fs::read_to_string(path).unwrap_or_default();
     let mut lines: Vec<&str> = text.lines().collect();
     if lines.len() > MAX_RECORDS * 2 {

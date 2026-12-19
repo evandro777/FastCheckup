@@ -523,13 +523,14 @@ fn extensions(home: &Path) -> Vec<Finding> {
                 if GOOGLE_IDS.contains(&ext.file_name().to_string_lossy().as_ref()) {
                     continue;
                 }
-                // Several versions can sit side by side; the highest name is the one in use.
+                // Several versions can sit side by side; the newest one written is in use (names like `1.9_0` and
+                // `1.10_0` do not sort as numbers).
                 let Some(ver) = fs::read_dir(ext.path())
                     .into_iter()
                     .flatten()
                     .flatten()
                     .map(|v| v.path())
-                    .max()
+                    .max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
                 else {
                     continue;
                 };
@@ -1040,6 +1041,27 @@ mod tests {
                 vec!["<all_urls>".to_string(), "webRequest".to_string()]
             )]
         );
+    }
+
+    #[test]
+    fn the_newest_written_addon_version_is_read_not_the_highest_name() {
+        let home = std::env::temp_dir().join(format!("fc-ext-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let ext = home.join(".config/google-chrome/Default/Extensions/abc");
+        for (dir, perm) in [("1.9_0", "tabs"), ("1.10_0", "<all_urls>")] {
+            fs::create_dir_all(ext.join(dir)).unwrap();
+            fs::write(
+                ext.join(dir).join("manifest.json"),
+                format!(r#"{{"name":"X","permissions":["{perm}"]}}"#),
+            )
+            .unwrap();
+            // Coarse mtime granularity: make sure the second folder is later.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let f = extensions(&home);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].extra.contains("all_urls"), "{:?}", f[0].extra);
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

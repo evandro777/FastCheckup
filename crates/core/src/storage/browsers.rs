@@ -170,11 +170,7 @@ pub fn clear(home: &Path, id: &str) -> io::Result<()> {
     }
     let mut first = Ok(());
     for p in targets(home, base, cache, kind) {
-        let done = if fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) {
-            fs::remove_dir_all(&p)
-        } else {
-            fs::remove_file(&p)
-        };
+        let done = super::flatpak::remove_any(&p);
         if first.is_ok() {
             first = done;
         }

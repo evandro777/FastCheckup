@@ -15,13 +15,15 @@ use walkdir::WalkDir;
 
 pub mod browsers;
 pub mod cargo;
+pub mod docker;
 pub mod flatpak;
 mod steam;
+pub use docker::*;
 pub use steam::{Keep, Version};
 use steam::{all_old_versions, leftover_dirs, steam_games, steam_leftovers, steam_libraries, steam_roots};
 
 use crate::{
-    apps::{APT_GET, WALK_CAP, command_ok, command_read, now, parse_size, plain, trash, trash_in, walk},
+    apps::{APT_GET, WALK_CAP, command_read, now, plain, trash, trash_in, walk},
     services::{pkexec_output, pkexec_run},
 };
 
@@ -61,15 +63,6 @@ pub struct Item {
     pub newest: Option<u64>,
     /// Folder or file the "Open" button shows; empty when the row has none.
     pub path: String,
-}
-
-/// One row of `docker system df`; the strings are Docker's own (`1.2GB`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct DockerRow {
-    pub kind: String,
-    pub size: String,
-    pub reclaimable: String,
-    pub reclaimable_bytes: u64,
 }
 
 /// One mounted filesystem from `df`.
@@ -171,7 +164,7 @@ fn trash_info(home: &Path) -> PathBuf {
 }
 
 /// `DeletionDate=2026-11-09T11:17:04` of a `.trashinfo` as epoch seconds. `None` when missing or malformed, so such an
-/// entry is never called old. shortcut: the local time is read as UTC (off by hours), harmless against a limit of days.
+/// entry is never called old. The local time is compared with `local_now`.
 fn trash_date(info: &str) -> Option<u64> {
     let v = info.lines().find_map(|l| l.strip_prefix("DeletionDate="))?.trim();
     let (d, t) = v.split_once('T')?;
@@ -195,6 +188,17 @@ fn stamp(d: &str, t: &str, dsep: char, tsep: char) -> Option<u64> {
     let yoe = y - era * 400;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + (153 * month + 2) / 5 + day - 1;
     u64::try_from((era * 146_097 + doe - 719_468) * 86_400 + h * 3600 + mi * 60 + s).ok()
+}
+
+/// "Now" on the clock `trash_date` reads: the Trash writes local time without a zone, and `stamp` reads it as UTC, so
+/// compare it with the local clock, or in UTC+10 an entry would look 10 hours older than it is.
+fn local_now() -> u64 {
+    static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    shifted(now(), *OFFSET.get_or_init(crate::history::local_offset))
+}
+
+fn shifted(now: u64, offset: i64) -> u64 {
+    now.saturating_add_signed(offset)
 }
 
 fn old_cutoff(now: u64, days: u32) -> u64 {
@@ -242,7 +246,7 @@ pub fn delete_trash_entry(home: &Path, name: &str, days: u32) -> io::Result<()> 
         && fs::read_to_string(&info)
             .ok()
             .and_then(|t| trash_date(&t))
-            .is_some_and(|s| s <= old_cutoff(now(), days));
+            .is_some_and(|s| s <= old_cutoff(local_now(), days));
     if !old {
         return Err(io::Error::other("not an old Trash entry any more, scan again"));
     }
@@ -771,17 +775,16 @@ pub fn snapshot_keep(names: &[String], now: u64) -> Vec<bool> {
 pub const TIMESHIFT: &str = "/usr/bin/timeshift";
 
 /// Deletes one old snapshot with Timeshift itself (it knows rsync hard links, btrfs and the backup device). The name
-/// goes to a root command, so it must be a plain date; age and rank are checked again against the current list.
-pub fn delete_snapshot(name: &str) -> io::Result<()> {
+/// goes to a root command, so it must be a plain date. `names` is the current list, oldest first (the folder is
+/// usually root-only, so the caller passes the admin run's list): the snapshot must be in it, old, and not one of the
+/// newest. An empty or foreign list refuses, so the newest-3 rule can never be skipped.
+pub fn delete_snapshot(name: &str, names: &[String]) -> io::Result<()> {
     let old = snapshot_time(name).is_some_and(|s| s <= cutoff(SNAP_KEEP_DAYS));
-    let names = timeshift_snapshots();
-    // shortcut: the folder is usually root-only, so without a readable list only the age is re-checked (the newest-3
-    // rule was applied when the list was shown); upgrade if Timeshift ever becomes readable for users.
-    let newest = names
+    let kept = names
         .iter()
         .position(|n| n == name)
-        .is_some_and(|i| snapshot_keep(&names, now())[i]);
-    if !old || newest {
+        .is_none_or(|i| snapshot_keep(names, now())[i]);
+    if !old || kept {
         return Err(io::Error::other("not an old snapshot any more, scan again"));
     }
     pkexec_run(TIMESHIFT, &["--delete", "--snapshot", name, "--scripted"])
@@ -907,30 +910,6 @@ pub fn clear_coredumps() -> io::Result<()> {
 
 pub fn journal_usage() -> u64 {
     command_read(Command::new("journalctl").arg("--disk-usage")).map_or(0, |t| parse_journal(&t))
-}
-
-/// Lines of `docker system df --format '{{json .}}'`.
-fn parse_docker(text: &str) -> Vec<DockerRow> {
-    text.lines()
-        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter_map(|v| {
-            let field = |k: &str| v.get(k)?.as_str().map(String::from);
-            let reclaimable = field("Reclaimable")?;
-            // "1.2GB (50%)": the number is the first word.
-            let bytes = parse_size(reclaimable.split_whitespace().next()?);
-            Some(DockerRow {
-                kind: field("Type")?,
-                size: field("Size")?,
-                reclaimable,
-                reclaimable_bytes: bytes,
-            })
-        })
-        .collect()
-}
-
-pub fn docker_usage() -> Vec<DockerRow> {
-    command_read(Command::new("docker").args(["system", "df", "--format", "{{json .}}"]))
-        .map_or(vec![], |t| parse_docker(&t))
 }
 
 /// `df -P -B1` rows: device, total, used, available, capacity, mount point (which may hold spaces).
@@ -1128,7 +1107,7 @@ pub fn scan(home: &Path, usage_days: u32, excluded: &[String], cancel: &AtomicBo
         flatpak_caches: flatpak::scan(home),
         installers: installers(&downloads(home), now(), usage_days),
         caches: caches(&cache_dir(home)),
-        old_trash: old_trash(home, now(), usage_days),
+        old_trash: old_trash(home, local_now(), usage_days),
         trash_size,
         trash_count,
         journal: journal_usage(),
@@ -1165,15 +1144,27 @@ pub fn trash_build(home: &Path, path: &str) -> io::Result<()> {
     trash([p])
 }
 
-/// An old tool version found by the scan. Re-checked by listing again (a few capped walks, only on a click), so
-/// only a folder the scan would show can go, never a path made up by the caller.
-pub fn trash_old_version(home: &Path, path: &str) -> io::Result<()> {
+/// The old tool versions and Steam leftovers the scan would offer now (a few capped walks). A bulk run lists once and
+/// passes the answer to the `_listed` functions, so 20 rows do not walk 20 times.
+pub fn steam_listed(home: &Path) -> (Vec<String>, Vec<String>) {
     let roots = steam_roots(home);
     let libs = steam_libraries(&roots);
-    let listed = all_old_versions(home, &libs, &roots)
-        .iter()
-        .any(|v| v.item.path == path && v.keep == Keep::No);
-    if !listed || !Path::new(path).is_absolute() {
+    let versions = all_old_versions(home, &libs, &roots)
+        .into_iter()
+        .filter(|v| v.keep == Keep::No)
+        .map(|v| v.item.path)
+        .collect();
+    let leftovers = steam_leftovers(&roots, &libs).into_iter().map(|i| i.path).collect();
+    (versions, leftovers)
+}
+
+/// An old tool version found by the scan. Re-checked by listing again, so only a folder the scan would show can go.
+pub fn trash_old_version(home: &Path, path: &str) -> io::Result<()> {
+    trash_old_version_listed(path, &steam_listed(home).0)
+}
+
+pub fn trash_old_version_listed(path: &str, listed: &[String]) -> io::Result<()> {
+    if !Path::new(path).is_absolute() || !listed.iter().any(|l| l == path) {
         return Err(io::Error::other("not an old version any more, scan again"));
     }
     trash([path])
@@ -1194,10 +1185,12 @@ pub fn steam_leftover_paths(path: &str) -> Vec<PathBuf> {
 /// A Steam leftover found by the scan: listed again so only a row the scan would show can go, never a made-up path.
 /// Both folders of the app id go to the Trash together, so the saves in the prefix stay recoverable.
 pub fn trash_steam_leftover(home: &Path, path: &str) -> io::Result<()> {
-    let roots = steam_roots(home);
-    let libs = steam_libraries(&roots);
+    trash_steam_leftover_listed(path, &steam_listed(home).1)
+}
+
+pub fn trash_steam_leftover_listed(path: &str, listed: &[String]) -> io::Result<()> {
     let paths = steam_leftover_paths(path);
-    if paths.is_empty() || !steam_leftovers(&roots, &libs).iter().any(|i| i.path == path) {
+    if paths.is_empty() || !listed.iter().any(|l| l == path) {
         return Err(io::Error::other("not a Steam leftover any more, scan again"));
     }
     trash(paths)
@@ -1213,14 +1206,14 @@ pub fn trash_installer(home: &Path, file: &str) -> io::Result<()> {
 /// Empties the Trash of the home folder, the one the page counts. `gio trash --empty` would also empty the Trash of
 /// every other mounted disk, which is never listed here.
 pub fn empty_trash(home: &Path) -> io::Result<()> {
-    let dirs: Vec<PathBuf> = [trash_files(home), trash_info(home)]
-        .into_iter()
-        .filter(|d| fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
-        .collect();
-    let done = flatpak::empty_dirs(&dirs);
+    let real = |d: PathBuf| fs::symlink_metadata(&d).is_ok_and(|m| m.is_dir()).then_some(d);
+    // The records go only after the files: a file that could not be removed must keep its `.trashinfo`, or it would
+    // stay on disk where no file manager lists it.
+    let done = real(trash_files(home)).map_or(Ok(()), |d| flatpak::empty_dirs(&[d]));
+    done.and_then(|()| real(trash_info(home)).map_or(Ok(()), |d| flatpak::empty_dirs(&[d])))?;
     // Size records of the entries just removed; a reader rebuilds the file.
     let _ = fs::remove_file(trash_dir(home).join("directorysizes"));
-    done
+    Ok(())
 }
 
 /// The command line shown for `empty_trash`.
@@ -1252,300 +1245,6 @@ pub fn apt_clean() -> io::Result<()> {
 
 pub fn apt_cache_bytes() -> u64 {
     apt_cache_size(Path::new("/var/cache/apt/archives"))
-}
-
-/// One container, image or volume Docker can remove. `id` is the name shown, `path` what the `docker` command takes
-/// (container or image ID, volume name), `note` Docker's own words about it (status, age).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct DockerThing {
-    pub id: String,
-    pub path: String,
-    pub size: u64,
-    pub note: String,
-    /// The Compose project it belongs to (`com.docker.compose.project`); empty when it has none.
-    pub project: String,
-    /// Images only: the full ID, which `docker image inspect` is matched by.
-    pub key: String,
-    /// `2026-12-10 14:29` for containers and images; empty for volumes.
-    pub created: String,
-    /// Images only: the Compose service that built it; empty when unknown.
-    pub service: String,
-    /// One of the newest builds of its service: a review starts with it unticked.
-    pub keep: bool,
-}
-
-/// What `docker system df -v` lists that is safe to offer: stopped containers, images no container uses and volumes
-/// no container uses.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct DockerDetail {
-    pub containers: Vec<DockerThing>,
-    pub images: Vec<DockerThing>,
-    pub volumes: Vec<DockerThing>,
-    /// Date (`2026-12-10`) the build cache was last used; empty when it is empty.
-    pub cache_last_used: String,
-    /// `(project, container name)` of the running containers of a project: what is listed for it is what is left over.
-    pub running: Vec<(String, String)>,
-}
-
-/// Everything unused of one Compose project (`project` empty: things that belong to none).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct DockerGroup {
-    pub project: String,
-    /// Names of its running containers; empty when none is.
-    pub running: Vec<String>,
-    pub containers: Vec<DockerThing>,
-    pub images: Vec<DockerThing>,
-    pub volumes: Vec<DockerThing>,
-}
-
-impl DockerGroup {
-    /// What a review removes by default: containers and the older images. Volumes are listed apart because they
-    /// hold data.
-    pub fn size(&self) -> u64 {
-        let ticked = self.containers.iter().chain(&self.images).filter(|t| !t.keep);
-        ticked.map(|t| t.size).sum()
-    }
-}
-
-/// The value of `key=` in Docker's `a=b,c=d` label text.
-fn label<'a>(labels: &'a str, key: &str) -> &'a str {
-    labels
-        .split(',')
-        .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
-        .unwrap_or("")
-}
-
-const PROJECT: &str = "com.docker.compose.project";
-
-fn parse_docker_detail(text: &str) -> DockerDetail {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
-        return DockerDetail::default();
-    };
-    let list = |k: &str| v.get(k).and_then(|l| l.as_array()).cloned().unwrap_or_default();
-    let field = |x: &serde_json::Value, k: &str| x.get(k).and_then(|s| s.as_str()).unwrap_or("").to_string();
-    let containers = list("Containers")
-        .iter()
-        .filter(|c| matches!(field(c, "State").as_str(), "exited" | "created" | "dead"))
-        .map(|c| DockerThing {
-            id: field(c, "Names"),
-            // Names are unique and read better in the dialog than an ID; a container with two takes the first.
-            path: field(c, "Names").split(',').next().unwrap_or_default().to_string(),
-            size: parse_size(&field(c, "Size")),
-            note: format!("{} · {}", field(c, "Image"), field(c, "Status")),
-            project: label(&field(c, "Labels"), PROJECT).to_string(),
-            created: field(c, "CreatedAt").chars().take(16).collect(),
-            ..DockerThing::default()
-        })
-        .collect();
-    let mut running: Vec<(String, String)> = list("Containers")
-        .iter()
-        .filter(|c| field(c, "State") == "running")
-        .map(|c| (label(&field(c, "Labels"), PROJECT).to_string(), field(c, "Names")))
-        .filter(|r| !r.0.is_empty())
-        .collect();
-    running.sort();
-    let images: Vec<DockerThing> = list("Images")
-        .iter()
-        .filter(|i| field(i, "Containers") == "0")
-        .map(|i| {
-            let (repo, tag, id) = (field(i, "Repository"), field(i, "Tag"), field(i, "ID"));
-            let untagged = repo == "<none>";
-            let short = id.trim_start_matches("sha256:").chars().take(12).collect::<String>();
-            let name = if untagged {
-                format!("<none> ({short})")
-            } else {
-                format!("{repo}:{tag}")
-            };
-            DockerThing {
-                // `repo:tag`, or the short ID when there is no tag to name it by.
-                path: if untagged { short } else { name.clone() },
-                key: id.clone(),
-                id: name,
-                size: parse_size(&field(i, "UniqueSize")),
-                note: format!(
-                    "{}, shares {} with other images",
-                    field(i, "CreatedSince"),
-                    field(i, "SharedSize")
-                ),
-                created: field(i, "CreatedAt").chars().take(16).collect(),
-                ..DockerThing::default()
-            }
-        })
-        .collect();
-    let volumes = list("Volumes")
-        .iter()
-        .filter(|x| field(x, "Links") == "0")
-        .map(|x| DockerThing {
-            id: field(x, "Name"),
-            path: field(x, "Name"),
-            size: parse_size(&field(x, "Size")),
-            note: String::new(),
-            project: label(&field(x, "Labels"), PROJECT).to_string(),
-            ..DockerThing::default()
-        })
-        .collect();
-    // "2024-04-29 15:49:50 +0000 UTC" sorts as text.
-    let cache_last_used = list("BuildCache")
-        .iter()
-        .map(|b| field(b, "LastUsedAt").chars().take(10).collect::<String>())
-        .max()
-        .unwrap_or_default();
-    DockerDetail {
-        containers,
-        images,
-        volumes,
-        cache_last_used,
-        running,
-    }
-}
-
-/// Fills in the project (and the service, for an untagged image) of each image from `docker image inspect`, which
-/// `df -v` does not carry. Anything missing leaves the image as it was.
-fn apply_image_labels(images: &mut [DockerThing], inspect: &str) {
-    let Ok(serde_json::Value::Array(all)) = serde_json::from_str::<serde_json::Value>(inspect) else {
-        return;
-    };
-    for i in images.iter_mut() {
-        let Some(labels) = all
-            .iter()
-            .find(|a| a.get("Id").and_then(|v| v.as_str()) == Some(i.key.as_str()))
-            .and_then(|a| a.pointer("/Config/Labels"))
-        else {
-            continue;
-        };
-        let get = |k: &str| labels.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-        i.project = get(PROJECT);
-        i.service = get("com.docker.compose.service");
-        // Only an untagged image needs the service to be told apart; `path` (the short ID) stays what removes it.
-        if i.id.starts_with("<none>") && !i.service.is_empty() {
-            i.id = format!("{} ({})", i.service, i.path);
-        }
-    }
-}
-
-/// Newest builds of each service that a review leaves unticked.
-const KEEP_BUILDS: usize = 3;
-
-/// Images newest first with the latest of each service marked `keep`, and the date added to the names shown. An image
-/// with no service counts with the others of its repository. `path`, which `docker` gets, is left alone.
-fn date_and_keep(d: &mut DockerDetail) {
-    d.images.sort_by(|a, b| b.created.cmp(&a.created));
-    let mut seen: HashMap<(String, String), usize> = HashMap::new();
-    for i in &mut d.images {
-        let build = if i.service.is_empty() {
-            i.path.rsplit_once(':').map_or("", |p| p.0).to_string()
-        } else {
-            i.service.clone()
-        };
-        let n = seen.entry((i.project.clone(), build)).or_default();
-        *n += 1;
-        i.keep = *n <= KEEP_BUILDS;
-    }
-    for t in d.containers.iter_mut().chain(&mut d.images) {
-        if !t.created.is_empty() {
-            t.id = format!("{}, {}", t.id, t.created);
-        }
-    }
-}
-
-fn group_at(groups: &mut Vec<DockerGroup>, d: &DockerDetail, project: &str) -> usize {
-    groups.iter().position(|g| g.project == project).unwrap_or_else(|| {
-        groups.push(DockerGroup {
-            project: project.to_string(),
-            running: d
-                .running
-                .iter()
-                .filter(|r| r.0 == project)
-                .map(|r| r.1.clone())
-                .collect(),
-            ..DockerGroup::default()
-        });
-        groups.len() - 1
-    })
-}
-
-/// One group per project (and one for what belongs to none), the biggest first.
-pub fn docker_groups(d: &DockerDetail) -> Vec<DockerGroup> {
-    let mut groups: Vec<DockerGroup> = Vec::new();
-    for t in &d.containers {
-        let i = group_at(&mut groups, d, &t.project);
-        groups[i].containers.push(t.clone());
-    }
-    for t in &d.images {
-        let i = group_at(&mut groups, d, &t.project);
-        groups[i].images.push(t.clone());
-    }
-    for t in &d.volumes {
-        let i = group_at(&mut groups, d, &t.project);
-        groups[i].volumes.push(t.clone());
-    }
-    groups.sort_by(|a, b| b.size().cmp(&a.size()).then(a.project.cmp(&b.project)));
-    groups
-}
-
-/// Empty when Docker is missing, not allowed or too slow (`command_read` stops it after 30 s).
-pub fn docker_detail() -> DockerDetail {
-    let mut d = command_read(Command::new("docker").args(["system", "df", "-v", "--format", "json"]))
-        .map_or_else(|_| DockerDetail::default(), |t| parse_docker_detail(&t));
-    if !d.images.is_empty() {
-        // One call for all of them; a failure only costs the project names.
-        let keys: Vec<&str> = d
-            .images
-            .iter()
-            .map(|i| i.key.as_str())
-            .filter(|k| docker_id_ok(k))
-            .collect();
-        if let Ok(text) = command_read(Command::new("docker").args(["image", "inspect"]).args(&keys)) {
-            apply_image_labels(&mut d.images, &text);
-        }
-    }
-    date_and_keep(&mut d);
-    d
-}
-
-/// `ActiveEnterTimestamp=Thu 2026-12-10 11:34:55 -03` to `2026-12-10 11:34`; empty for anything else.
-fn parse_since(text: &str) -> String {
-    let mut words = text
-        .trim()
-        .trim_start_matches("ActiveEnterTimestamp=")
-        .split_whitespace();
-    let is_date = |w: &str| w.len() == 10 && w.as_bytes()[4] == b'-' && w.as_bytes()[7] == b'-';
-    let Some(date) = words.find(|w| is_date(w)) else {
-        return String::new();
-    };
-    words.next().map_or(String::new(), |t| {
-        format!("{date} {}", t.chars().take(5).collect::<String>())
-    })
-}
-
-pub fn docker_since() -> String {
-    command_read(Command::new("systemctl").args(["show", "docker", "-p", "ActiveEnterTimestamp"]))
-        .map_or_else(|_| String::new(), |t| parse_since(&t))
-}
-
-/// Ids Docker hands out and names it accepts; the first character cannot be `-`, so it is never read as a flag.
-fn docker_id_ok(id: &str) -> bool {
-    id.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || "_.:/@-".contains(c))
-}
-
-/// Removes one container (`rm`), image (`rmi`) or volume (`volume rm`). No `-f`: Docker itself refuses a running
-/// container, an image a container still uses and a volume in use, which is the re-check before the write.
-pub fn docker_remove(kind: &str, id: &str) -> io::Result<()> {
-    if !docker_id_ok(id) {
-        return Err(io::Error::other("bad Docker id"));
-    }
-    let args: &[&str] = match kind {
-        "container" => &["rm"],
-        "image" => &["rmi"],
-        "volume" => &["volume", "rm"],
-        _ => return Err(io::Error::other("unknown Docker kind")),
-    };
-    command_ok(Command::new("docker").args(args).arg(id)).map(drop)
-}
-
-pub fn docker_prune_cache() -> io::Result<()> {
-    command_ok(Command::new("docker").args(["builder", "prune", "-f"])).map(drop)
 }
 
 #[cfg(test)]
@@ -1657,7 +1356,11 @@ mod tests {
         ] {
             assert!(snapshot_time(bad).is_none(), "{bad}");
         }
-        assert!(delete_snapshot("../etc").is_err());
+        assert!(delete_snapshot("../etc", &[]).is_err());
+        // Old enough, but the list does not hold it (or is empty): refused before any root command.
+        assert!(delete_snapshot("2020-01-01_00-00-00", &[]).is_err());
+        let only = vec!["2020-01-01_00-00-00".to_string()];
+        assert!(delete_snapshot("2020-01-01_00-00-00", &only).is_err());
     }
 
     #[test]
@@ -1881,133 +1584,32 @@ mod tests {
     }
 
     #[test]
-    fn docker_df_is_parsed() {
-        let text = concat!(
-            r#"{"Active":"2","Reclaimable":"1.2GB (50%)","Size":"2.4GB","TotalCount":"5","Type":"Images"}"#,
-            "\n",
-            r#"{"Active":"0","Reclaimable":"0B","Size":"0B","TotalCount":"0","Type":"Build Cache"}"#,
-            "\nnot json\n"
-        );
-        let rows = parse_docker(text);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(
-            (rows[0].kind.as_str(), rows[0].reclaimable_bytes),
-            ("Images", 1_200_000_000)
-        );
-        assert_eq!(rows[1].reclaimable_bytes, 0);
+    fn local_clock_moves_with_the_zone_and_cannot_underflow() {
+        assert_eq!(shifted(1000, 36_000), 37_000);
+        assert_eq!(shifted(1000, -3600), 0);
+        assert_eq!(shifted(100_000, -3600), 96_400);
     }
 
     #[test]
-    fn docker_detail_keeps_only_what_can_go() {
-        let text = r#"{"Containers":[
-            {"ID":"aa","Names":"web","Image":"nginx","State":"running","Status":"Up 5 days","Size":"2B"},
-            {"ID":"bb","Names":"old","Image":"php","State":"exited","Status":"Exited (0) 3 weeks ago","Size":"264MB"}],
-          "Images":[
-            {"ID":"sha256:1111111111111111","Repository":"nginx","Tag":"latest","Containers":"0","UniqueSize":"50MB","SharedSize":"1MB","CreatedSince":"2 days ago"},
-            {"ID":"sha256:2222222222222222","Repository":"<none>","Tag":"<none>","Containers":"0","UniqueSize":"1MB","SharedSize":"1MB","CreatedSince":"6 days ago"},
-            {"ID":"sha256:3333333333333333","Repository":"php","Tag":"8","Containers":"1","UniqueSize":"9MB","SharedSize":"0B","CreatedSince":"1 day ago"}],
-          "Volumes":[{"Name":"data","Links":"1","Size":"1GB"},{"Name":"spare","Links":"0","Size":"2MB"}],
-          "BuildCache":[{"LastUsedAt":"2024-04-29 15:49:50 +0000 UTC"},{"LastUsedAt":"2026-01-02 10:00:00 +0000 UTC"}]}"#;
-        let d = parse_docker_detail(text);
-        assert_eq!(d.containers.len(), 1);
-        assert_eq!(
-            (d.containers[0].id.as_str(), d.containers[0].size),
-            ("old", 264_000_000)
-        );
-        assert_eq!(d.images.len(), 2);
-        assert_eq!(d.images[0].id, "nginx:latest");
-        assert_eq!(d.images[1].id, "<none> (222222222222)");
-        assert_eq!(d.volumes.len(), 1);
-        assert_eq!(d.volumes[0].path, "spare");
-        assert_eq!(d.cache_last_used, "2026-01-02");
-        assert_eq!(parse_docker_detail("not json"), DockerDetail::default());
-    }
-
-    #[test]
-    fn docker_ids_cannot_be_flags_or_shell() {
-        assert!(docker_id_ok("sha256:abc123"));
-        assert!(docker_id_ok("my_vol-1.x"));
-        for bad in ["", "-f", "a b", "a;b", "$(x)", "a\nb"] {
-            assert!(!docker_id_ok(bad), "{bad}");
+    fn a_trash_file_that_cannot_go_keeps_its_record() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tmp("trash-stuck");
+        touch(&trash_files(&home).join("ok/f"), 10);
+        touch(&trash_info(&home).join("ok.trashinfo"), 10);
+        touch(&trash_files(&home).join("stuck/inner/f"), 10);
+        touch(&trash_info(&home).join("stuck.trashinfo"), 10);
+        let inner = trash_files(&home).join("stuck/inner");
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o500)).unwrap();
+        let r = empty_trash(&home);
+        let kept = trash_info(&home).join("stuck.trashinfo").exists();
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o700)).unwrap();
+        // Root ignores permissions, so the folder goes and there is nothing to keep.
+        if r.is_err() {
+            assert!(kept);
+        } else {
+            assert!(!kept);
         }
-    }
-
-    #[test]
-    fn docker_start_time_is_read_from_systemd() {
-        assert_eq!(
-            parse_since("ActiveEnterTimestamp=Thu 2026-12-10 11:34:55 -03\n"),
-            "2026-12-10 11:34"
-        );
-        assert_eq!(parse_since("ActiveEnterTimestamp=\n"), "");
-    }
-
-    #[test]
-    fn docker_things_are_grouped_by_project() {
-        let thing = |id: &str, project: &str, size: u64| DockerThing {
-            id: id.into(),
-            path: id.into(),
-            size,
-            project: project.into(),
-            ..DockerThing::default()
-        };
-        let d = DockerDetail {
-            containers: vec![thing("a", "small", 1), thing("b", "big", 5), thing("c", "", 99)],
-            images: vec![thing("i", "big", 10), thing("j", "small", 1)],
-            volumes: vec![thing("v", "big", 7)],
-            running: vec![("small".into(), "small-web".into())],
-            ..DockerDetail::default()
-        };
-        let g = docker_groups(&d);
-        let names: Vec<&str> = g.iter().map(|g| g.project.as_str()).collect();
-        assert_eq!(names, ["", "big", "small"]);
-        assert_eq!((g[1].size(), g[1].volumes.len()), (15, 1));
-        assert_eq!(g[2].running, ["small-web"]);
-        assert!(g[1].running.is_empty());
-    }
-
-    #[test]
-    fn docker_keeps_the_newest_builds_of_each_service() {
-        let build = |service: &str, day: usize| DockerThing {
-            id: format!("{service}{day}"),
-            path: format!("{service}{day}"),
-            size: 1,
-            service: service.into(),
-            created: format!("2026-12-0{day} 10:00"),
-            ..DockerThing::default()
-        };
-        let mut d = DockerDetail {
-            images: (1..=5)
-                .map(|n| build("app", n))
-                .chain((1..=2).map(|n| build("db", n)))
-                .collect(),
-            ..DockerDetail::default()
-        };
-        date_and_keep(&mut d);
-        let kept: Vec<&str> = d.images.iter().filter(|i| i.keep).map(|i| i.path.as_str()).collect();
-        assert_eq!(kept, ["app5", "app4", "app3", "db2", "db1"]);
-        assert_eq!(d.images[0].id, "app5, 2026-12-05 10:00");
-        assert_eq!(docker_groups(&d)[0].size(), 2);
-    }
-
-    #[test]
-    fn docker_labels_name_the_project() {
-        assert_eq!(label("a=b,com.docker.compose.project=shop,c=d", PROJECT), "shop");
-        assert_eq!(label("a=b", PROJECT), "");
-        let mut images = vec![DockerThing {
-            id: "<none> (487dfa9697eb)".into(),
-            path: "487dfa9697eb".into(),
-            key: "sha256:487dfa9697ebXX".into(),
-            ..DockerThing::default()
-        }];
-        let inspect = r#"[{"Id":"sha256:487dfa9697ebXX","Config":{"Labels":{"com.docker.compose.project":"shop","com.docker.compose.service":"php"}}},
-            {"Id":"sha256:other","Config":{"Labels":null}}]"#;
-        apply_image_labels(&mut images, inspect);
-        assert_eq!(
-            (images[0].project.as_str(), images[0].id.as_str()),
-            ("shop", "php (487dfa9697eb)")
-        );
-        apply_image_labels(&mut images, "garbage");
-        assert_eq!(images[0].project, "shop");
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

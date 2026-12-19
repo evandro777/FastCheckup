@@ -4,7 +4,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -623,18 +623,29 @@ pub fn home_data_path(dirs: &Dirs, id: &str) -> Option<PathBuf> {
     (plain(name) && valid_id(name)).then(|| dirs.home.join(id))
 }
 
-/// Settings folder of a removed app, to the Trash. Re-checked: the app may have been installed since the scan.
-pub fn trash_home_data(dirs: &Dirs, id: &str) -> io::Result<()> {
-    let path = home_data_path(dirs, id).ok_or_else(|| io::Error::other("invalid folder"))?;
+/// The settings folders that look abandoned right now (the check behind `trash_home_data`). It runs the whole app
+/// scan, so a bulk run asks once and passes the answer to `trash_home_data_listed`.
+pub fn home_leftover_ids(dirs: &Dirs) -> io::Result<Vec<String>> {
     let flatpak = flatpak_list().ok_or_else(|| io::Error::other(FLATPAK_UNANSWERED))?;
     let mut apps = debs(dirs);
     apps.extend(flatpaks(dirs, flatpak));
     apps.extend(appimages(dirs));
     let packages = package_list().ok_or_else(|| io::Error::other(PACKAGES_UNREAD))?;
-    if !home_leftovers(dirs, &known_names(dirs, &apps, &packages))
-        .iter()
-        .any(|l| l.id == id)
-    {
+    Ok(home_leftovers(dirs, &known_names(dirs, &apps, &packages))
+        .into_iter()
+        .map(|l| l.id)
+        .collect())
+}
+
+/// Settings folder of a removed app, to the Trash. Re-checked: the app may have been installed since the scan.
+pub fn trash_home_data(dirs: &Dirs, id: &str) -> io::Result<()> {
+    trash_home_data_listed(dirs, id, &home_leftover_ids(dirs)?)
+}
+
+/// `trash_home_data` against a list from `home_leftover_ids`: only a folder on it can go.
+pub fn trash_home_data_listed(dirs: &Dirs, id: &str, listed: &[String]) -> io::Result<()> {
+    let path = home_data_path(dirs, id).ok_or_else(|| io::Error::other("invalid folder"))?;
+    if !listed.iter().any(|l| l == id) {
         return Err(io::Error::other("an installed app uses it now, scan again"));
     }
     trash([path])
@@ -1027,18 +1038,14 @@ fn parse_runtime_sizes(text: &str) -> HashMap<(String, String), u64> {
 /// The runtimes no installed app needs, with the bytes freed. Old Flatpak has no dry run, so this answers `n` to
 /// the prompt of the real command, which prints the list first.
 pub fn unused_flatpak() -> io::Result<(Vec<String>, u64)> {
-    let mut child = Command::new("flatpak")
-        .args(["uninstall", "--unused"])
-        .env("LC_ALL", "C")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    // Dropping stdin after one "n" also ends any further prompt.
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = io::Write::write_all(&mut stdin, b"n\n");
-    }
-    let out = child.wait_with_output()?;
+    // The `n` answers flatpak's "Proceed?" question (an empty stdin could be read as yes). It comes from a shell pipe
+    // so the read goes through `output_within` and a stuck flatpak is killed instead of freezing the scan.
+    let out = output_within(
+        Command::new("sh")
+            .args(["-c", "echo n | flatpak uninstall --unused"])
+            .env("LC_ALL", "C"),
+        READ_LIMIT,
+    )?;
     let unused = parse_unused(&String::from_utf8_lossy(&out.stdout));
     let sizes = parse_runtime_sizes(&run(
         "flatpak",

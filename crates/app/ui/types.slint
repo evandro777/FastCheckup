@@ -23,6 +23,8 @@ export struct HistoryRow {
     time: string,
     kind: int,
     name: string,
+    // Where it happened: 0 startup entry, 1 service, 2 boot menu, 3 app.
+    area: int,
 }
 
 // One systemd service. `enabled`: starts at boot; `active`: running now; `secs`: start time, 0 when unknown.

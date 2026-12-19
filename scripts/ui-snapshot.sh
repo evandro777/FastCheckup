@@ -12,6 +12,7 @@
 # STATE=bottom scrolls the Disk health (7) or System (13) page to its end.
 # STATE=menu|about opens the sidebar menu or the About dialog on any page.
 # STATE=busy shows the scanning look (placeholder tiles, "Working...", progress bar) on Overview, Space, Safety, Disk health, Security or Speed.
+# STATE=scanned (with MODES=empty) shows Space after a scan that found nothing.
 # STATE=sandboxed shows the "cannot reach the host" notice (Overview, page 9).
 # STATE=admin-error shows the failed admin run on the Overview (the admin notice itself is always shown there).
 # STATE=expanded|confirm opens a row or a confirm dialog (startup, services, apps; boot has confirm) -> <page>-<mode>-<state>.png.

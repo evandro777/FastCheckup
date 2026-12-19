@@ -105,12 +105,20 @@ pub(crate) fn run_action(action: i32, source: i32, id: &str) -> std::io::Result<
             }),
         (18, _) => storage::delete_trash_entry(&d.home, id, OLD_DAYS.load(Relaxed)),
         (20, _) => storage::trash_steam_leftover(&d.home, id),
-        (19, _) => storage::delete_snapshot(id).inspect(|()| {
-            // Kept admin data would bring the row back on the next rescan.
-            if let Some(a) = ADMIN.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-                a.snapshots.retain(|n| n != id);
-            }
-        }),
+        (19, _) => {
+            // The admin run's list: the snapshot folder is root-only, so a plain scan sees nothing.
+            let names = ADMIN
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .map_or_else(storage::timeshift_snapshots, |a| a.snapshots.clone());
+            storage::delete_snapshot(id, &names).inspect(|()| {
+                // Kept admin data would bring the row back on the next rescan.
+                if let Some(a) = ADMIN.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    a.snapshots.retain(|n| n != id);
+                }
+            })
+        }
         _ => Err(std::io::Error::other("unknown action")),
     }
 }
@@ -244,8 +252,30 @@ pub(crate) fn show_bulk(ui: &Main) {
 pub(crate) fn run_bulk(rows: &[BulkRow]) -> String {
     let done = |id: &str| history::append(&Record::now(Kind::Removed, id, id));
     let mut errors = Vec::new();
+    // Each folder of "settings of removed apps" is re-checked against the same fresh list, read once: reading it is a
+    // full app scan, and 30 rows would run it 30 times.
+    let mut home_data: Option<Result<Vec<String>, String>> = None;
+    // Same for the Steam rows (old tool versions, leftovers): one listing for the whole run.
+    let mut steam: Option<(Vec<String>, Vec<String>)> = None;
     for r in rows.iter().filter(|r| !is_root_step(r.action) && r.action != 30) {
-        match run_action(r.action, 0, &r.id) {
+        let result = if r.action == 15 {
+            let listed = home_data
+                .get_or_insert_with(|| apps::home_leftover_ids(&apps::Dirs::from_env()).map_err(|e| e.to_string()));
+            match listed {
+                Ok(l) => apps::trash_home_data_listed(&apps::Dirs::from_env(), &r.id, l),
+                Err(e) => Err(std::io::Error::other(e.clone())),
+            }
+        } else if matches!(r.action, 13 | 20) {
+            let listed = steam.get_or_insert_with(|| storage::steam_listed(&apps::Dirs::from_env().home));
+            if r.action == 13 {
+                storage::trash_old_version_listed(&r.id, &listed.0)
+            } else {
+                storage::trash_steam_leftover_listed(&r.id, &listed.1)
+            }
+        } else {
+            run_action(r.action, 0, &r.id)
+        };
+        match result {
             Ok(()) => done(&r.id),
             Err(e) => errors.push(format!("{}: {e}", r.id)),
         }

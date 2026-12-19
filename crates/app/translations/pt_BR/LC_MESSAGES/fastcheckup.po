@@ -264,6 +264,26 @@ msgid "Unclean shutdowns"
 msgstr "Desligamentos incorretos"
 
 msgctxt "Main"
+msgid "No unclean shutdowns."
+msgstr "Nenhum desligamento incorreto."
+
+msgctxt "Main"
+msgid "{} will stop now and will not start at boot."
+msgstr "{} vai parar agora e não vai iniciar no boot."
+
+msgctxt "Main"
+msgid "{} will not start at the next boot. It keeps running now."
+msgstr "{} não vai iniciar no próximo boot. Continua rodando agora."
+
+msgctxt "Main"
+msgid "{} will start now and at every boot."
+msgstr "{} vai iniciar agora e em todo boot."
+
+msgctxt "Main"
+msgid "{} will start at every boot."
+msgstr "{} vai iniciar em todo boot."
+
+msgctxt "Main"
 msgid "Backup (Timeshift)"
 msgstr "Backup (Timeshift)"
 
@@ -1200,16 +1220,28 @@ msgid "Biggest folders in your home"
 msgstr "Maiores pastas da sua pasta pessoal"
 
 msgctxt "Main"
-msgid "Only for information: your own files are never offered for removal. Open a folder to look inside."
-msgstr "Apenas informativo: seus próprios arquivos nunca são oferecidos para remoção. Abra uma pasta para ver o que há dentro."
+msgid "Your own files are never offered for removal. Open a folder to look inside."
+msgstr "Seus próprios arquivos nunca são oferecidos para remoção. Abra uma pasta para ver o que há dentro."
+
+msgctxt "Main"
+msgid "Admin checks did not run: {}. Press Run admin checks to try again."
+msgstr "As verificações de administrador não rodaram: {}. Use Executar verificações de administrador para tentar de novo."
+
+msgctxt "Main"
+msgid "Checking your system..."
+msgstr "Verificando o sistema..."
+
+msgctxt "Main"
+msgid "No programs found. Press Scan again."
+msgstr "Nenhum programa encontrado. Use Verificar de novo."
 
 msgctxt "Main"
 msgid "Game libraries"
 msgstr "Bibliotecas de jogos"
 
 msgctxt "Main"
-msgid "Steam (all libraries), Heroic and Bottles. Only for information: uninstall a game from its launcher."
-msgstr "Steam (todas as bibliotecas), Heroic e Bottles. Apenas informativo: desinstale um jogo pelo próprio launcher."
+msgid "Steam (all libraries), Heroic and Bottles. Uninstall a game from its launcher."
+msgstr "Steam (todas as bibliotecas), Heroic e Bottles. Desinstale um jogo pelo próprio launcher."
 
 msgctxt "Main"
 msgid "Old tool versions"
@@ -1256,8 +1288,8 @@ msgid "Biggest files in your home"
 msgstr "Maiores arquivos da sua pasta pessoal"
 
 msgctxt "Main"
-msgid "Files of 100 MB or more, biggest first. Only for information."
-msgstr "Arquivos de 100 MB ou mais, os maiores primeiro. Apenas informativo."
+msgid "Files of 100 MB or more, biggest first."
+msgstr "Arquivos de 100 MB ou mais, os maiores primeiro."
 
 msgctxt "Main"
 msgid "Security"
@@ -2768,6 +2800,22 @@ msgid "Clean up {}..."
 msgstr "Limpar {}..."
 
 msgctxt "Main"
+msgid "Clean up..."
+msgstr "Limpar..."
+
+msgctxt "Main"
+msgid "Nothing safe to clean up right now."
+msgstr "Nada seguro para limpar agora."
+
+msgctxt "Main"
+msgid "Nothing almost safe to clean up right now."
+msgstr "Nada quase seguro para limpar agora."
+
+msgctxt "Main"
+msgid "The boot menu will wait {} s instead of {} s."
+msgstr "O menu de inicialização vai esperar {} s em vez de {} s."
+
+msgctxt "Main"
 msgid "Uninstall {}?"
 msgstr "Desinstalar {}?"
 
@@ -2790,6 +2838,74 @@ msgstr "Remover ({})"
 msgctxt "Main"
 msgid "Show all {}"
 msgstr "Mostrar todos ({})"
+
+msgctxt "Main"
+msgid "Show all"
+msgstr "Mostrar tudo"
+
+msgctxt "Main"
+msgid "Almost safe (days)"
+msgstr "Quase seguro (dias)"
+
+msgctxt "Main"
+msgid "Service"
+msgstr "Serviço"
+
+msgctxt "Main"
+msgid "App"
+msgstr "App"
+
+msgctxt "Main"
+msgid "{} will no longer start when you log in."
+msgstr "{} não vai mais iniciar quando você entrar."
+
+msgctxt "Main"
+msgid "{} will start when you log in."
+msgstr "{} vai iniciar quando você entrar."
+
+msgctxt "Main"
+msgid "Check all disks"
+msgstr "Verificar todos os discos"
+
+msgctxt "Main"
+msgid "Address"
+msgstr "Endereço"
+
+msgctxt "Main"
+msgid "Open ports"
+msgstr "Portas abertas"
+
+msgctxt "Main"
+msgid "Risky"
+msgstr "Arriscado"
+
+msgctxt "Main"
+msgid "+{} s"
+msgstr "+{} s"
+
+msgctxt "Main"
+msgid "Only these units delayed the desktop."
+msgstr "Só estas unidades atrasaram a área de trabalho."
+
+msgctxt "Main"
+msgid "The time on the Services page is how long a unit ran, which can be long without delaying anything. A row with an arrow opens that service; mounts have no page."
+msgstr "O tempo na página Serviços é quanto a unidade ficou rodando, o que pode ser longo sem atrasar nada. Uma linha com seta abre aquele serviço; montagens não têm página."
+
+msgctxt "Main"
+msgid "Unit"
+msgstr "Unidade"
+
+msgctxt "Main"
+msgid "Started"
+msgstr "Iniciou"
+
+msgctxt "Main"
+msgid "Time it took"
+msgstr "Tempo que levou"
+
+msgctxt "Main"
+msgid "Some items are hidden by the filters."
+msgstr "Alguns itens estão ocultos pelos filtros."
 
 msgctxt "Main"
 msgid "Last activity"

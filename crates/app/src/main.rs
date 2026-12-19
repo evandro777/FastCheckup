@@ -769,6 +769,20 @@ fn refresh(ui: &Main, dirs: &Dirs) {
     show_history(ui);
 }
 
+/// The record's `file` says what was touched: a `.desktop` file, a unit, the GRUB path, or (for an app) its name.
+fn history_area(file: &str) -> i32 {
+    const UNITS: [&str; 6] = [".service", ".timer", ".socket", ".mount", ".path", ".target"];
+    if file.ends_with(".desktop") {
+        0
+    } else if UNITS.iter().any(|u| file.ends_with(u)) {
+        1
+    } else if file.starts_with('/') {
+        2
+    } else {
+        3
+    }
+}
+
 fn show_history(ui: &Main) {
     let offset = history::local_offset();
     let log: Vec<HistoryRow> = history::read()
@@ -784,6 +798,7 @@ fn show_history(ui: &Main) {
                 Kind::Removed => 3,
                 Kind::Delayed => 4,
             },
+            area: history_area(&r.file),
             name: r.name.into(),
         })
         .collect();
@@ -1799,7 +1814,7 @@ fn refresh_health(ui: &Main) {
                 tr.invoke_part_line(
                     p.state,
                     label.as_str().into(),
-                    p.size.as_str().into(),
+                    unit_size(&p.size).into(),
                     p.mount.as_str().into(),
                 )
                 .to_string()
@@ -1828,7 +1843,7 @@ fn refresh_health(ui: &Main) {
                     Disk {
                         name: d.name.as_str().into(),
                         model: d.model.as_str().into(),
-                        size: d.size.as_str().into(),
+                        size: unit_size(&d.size).into(),
                         kind: d.kind,
                         parts: fine.len() as i32,
                         info: fine.into_iter().map(part_line).collect::<Vec<_>>().join("\n").into(),
@@ -2094,9 +2109,25 @@ fn language(settings: &Settings) -> String {
         .unwrap_or_default()
 }
 
+/// lsblk's "931.5G" as "931.5 GB", the unit every other page uses. Anything not number + K/M/G/T/P is kept.
+fn unit_size(s: &str) -> String {
+    match s.char_indices().last() {
+        Some((i, u @ ('K' | 'M' | 'G' | 'T' | 'P'))) if s[..i].parse::<f64>().is_ok() => format!("{} {u}B", &s[..i]),
+        _ => s.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{THEMES, theme_index};
+    use super::{THEMES, theme_index, unit_size};
+
+    #[test]
+    fn lsblk_sizes_get_a_unit_with_a_space() {
+        assert_eq!(unit_size("931.5G"), "931.5 GB");
+        assert_eq!(unit_size("1T"), "1 TB");
+        assert_eq!(unit_size("931,5G"), "931,5G");
+        assert_eq!(unit_size(""), "");
+    }
 
     #[test]
     fn themes_and_their_indexes_agree() {

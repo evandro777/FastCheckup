@@ -286,13 +286,18 @@ fn sed_script(text: &str, secs: u32) -> String {
 /// stdin (the preview) before `update-grub`; on any failure the backup is put back and the menu rebuilt. Only digits
 /// and fixed paths go in: `secs` is checked, `backup` is built from a clock reading.
 fn set_script(old: &str, secs: u32, backup: &str) -> String {
+    set_script_for(GRUB_FILE, UPDATE_GRUB, old, secs, backup)
+}
+
+/// `set_script` with the two paths a test must replace (the real file and the real `update-grub`).
+fn set_script_for(grub: &str, update_grub: &str, old: &str, secs: u32, backup: &str) -> String {
     let sed = sed_script(old, secs);
     format!(
-        "{CP} -a {GRUB_FILE} {backup} || exit 1
-if {SED} -i -E '{sed}' {GRUB_FILE}; then
-  if {CMP} -s - {GRUB_FILE}; then
+        "{CP} -a {grub} {backup} || exit 1
+if {SED} -i -E '{sed}' {grub}; then
+  if {CMP} -s - {grub}; then
     # Names hold the epoch seconds, so the listing is oldest first: keep the newest {KEEP_BACKUPS}.
-    {UPDATE_GRUB} && {{ {LS} -1 {GRUB_FILE}.fastcheckup-*.bak | {HEAD} -n -{KEEP_BACKUPS} | {XARGS} -r {RM} -f --; exit 0; }}
+    {update_grub} && {{ {LS} -1 {grub}.fastcheckup-*.bak | {HEAD} -n -{KEEP_BACKUPS} | {XARGS} -r {RM} -f --; exit 0; }}
     r=$?
   else
     echo \"the file does not match the preview\" >&2
@@ -301,13 +306,16 @@ if {SED} -i -E '{sed}' {GRUB_FILE}; then
 else
   r=$?
 fi
-{CP} -a {backup} {GRUB_FILE} >/dev/null 2>&1 && {UPDATE_GRUB} >/dev/null 2>&1
+{CP} -a {backup} {grub} >/dev/null 2>&1 && {update_grub} >/dev/null 2>&1
 exit $r"
     )
 }
 
 fn restore_script(backup: &Path) -> String {
-    format!("{CP} -a {} {GRUB_FILE} && {UPDATE_GRUB}", backup.display())
+    format!(
+        "{CP} -a \"{}\" {GRUB_FILE} && {UPDATE_GRUB} || {{ echo \"the menu was not rebuilt (update-grub failed)\" >&2; exit 1; }}",
+        backup.display()
+    )
 }
 
 /// What the confirm dialog shows: the script as it would be typed.
@@ -455,6 +463,74 @@ mod tests {
         assert!(at("/usr/bin/cmp -s -") < at("/usr/sbin/update-grub"));
         assert!(script.contains("/usr/bin/cp -a /etc/default/grub.fastcheckup-1.bak /etc/default/grub"));
         assert!(shown(&script).starts_with("pkexec /bin/sh -c '"));
+    }
+
+    /// Runs the real script text on a temp copy of the file, with a stand-in `update-grub`.
+    fn run_set(update_ok: bool, preview_secs: u32) -> (std::process::Output, String, Vec<String>) {
+        use std::{io::Write, os::unix::fs::PermissionsExt, process::Stdio};
+        let dir = std::env::temp_dir().join(format!("fastcheckup-grub-{update_ok}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let grub = dir.join("grub");
+        let update = dir.join("update-grub");
+        fs::write(&grub, "A=1\nGRUB_TIMEOUT=5\n").unwrap();
+        fs::write(&update, format!("#!/bin/sh\nexit {}\n", if update_ok { 0 } else { 1 })).unwrap();
+        fs::set_permissions(&update, fs::Permissions::from_mode(0o755)).unwrap();
+        // Five old backups: only the newest KEEP_BACKUPS may stay after a good run.
+        for i in 1..=5 {
+            fs::write(dir.join(format!("grub.fastcheckup-{i}.bak")), "old").unwrap();
+        }
+        let g = grub.to_str().unwrap();
+        let script = set_script_for(
+            g,
+            update.to_str().unwrap(),
+            "A=1\nGRUB_TIMEOUT=5\n",
+            2,
+            &format!("{g}.fastcheckup-9.bak"),
+        );
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", &script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // The preview on stdin is what `cmp` compares the edited file with.
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(format!("A=1\nGRUB_TIMEOUT={preview_secs}\n").as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        let mut backups: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".bak"))
+            .collect();
+        backups.sort();
+        let text = fs::read_to_string(&grub).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        (out, text, backups)
+    }
+
+    #[test]
+    fn the_set_script_edits_prunes_old_backups_and_rolls_back_on_failure() {
+        // Works: edited, and only the newest three backups stay.
+        let (out, text, backups) = run_set(true, 2);
+        assert!(out.status.success());
+        assert_eq!(text, "A=1\nGRUB_TIMEOUT=2\n");
+        assert_eq!(backups.len(), KEEP_BACKUPS as usize, "{backups:?}");
+        // update-grub fails: the original file is back and the script fails with its status.
+        let (out, text, _) = run_set(false, 2);
+        assert!(!out.status.success());
+        assert_eq!(text, "A=1\nGRUB_TIMEOUT=5\n");
+        // The edited file differs from the preview: refused and restored before update-grub is trusted.
+        let (out, text, _) = run_set(true, 7);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("does not match the preview"));
+        assert_eq!(text, "A=1\nGRUB_TIMEOUT=5\n");
     }
 
     #[test]

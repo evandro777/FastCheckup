@@ -32,6 +32,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - run: cargo fmt --check
+      # The .po files are generated: a table edit without a re-run would ship untranslated text.
+      - run: python3 dev/gen_po.py && git diff --exit-code -- crates/app/translations
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
 

@@ -54,19 +54,7 @@ pub fn path(home: &Path, id: &str) -> Option<PathBuf> {
 /// Keeps going after a failure and reports the first one.
 pub fn clear(home: &Path, id: &str) -> io::Result<()> {
     let dir = path(home, id).ok_or_else(|| io::Error::other("unknown Cargo folder, scan again"))?;
-    let mut first = Ok(());
-    for e in fs::read_dir(&dir)?.flatten() {
-        let p = e.path();
-        let done = if fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) {
-            fs::remove_dir_all(&p)
-        } else {
-            fs::remove_file(&p)
-        };
-        if first.is_ok() {
-            first = done;
-        }
-    }
-    first
+    super::flatpak::empty_dirs(&[dir])
 }
 
 #[cfg(test)]
